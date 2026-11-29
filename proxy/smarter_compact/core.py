@@ -343,14 +343,18 @@ def scratchpad_nudge(sid, names):
     return (
         f"<compact-scratchpad-nudge>Your context will be trimmed soon: older turns will be removed. Save your "
         f"notes, then keep working: this is automatic, not a stopping point. The user is not waiting for an update. "
-        f"If you have no scratchpad yet, create one with {names['scratchpad']}(session_id=\"{sid}\", "
-        f"command=\"create\", file_text=...){load}, at most {SCRATCHPAD_MAX_CHARS} characters. Notes for yourself, "
+        f"Write them with {names['scratchpad']}(session_id=\"{sid}\", command=\"update\", objective=..., facts=..., "
+        f"changes=..., verification=..., dead_ends=..., remaining_plan=...){load}: each field is optional and an "
+        f"omitted one keeps its value, at most {SCRATCHPAD_MAX_CHARS} characters in all. Notes for yourself, "
         f"tersely:\n"
-        f"- goal and how it is checked\n- what works, what fails\n- decisions and why\n"
-        f"- facts you would otherwise re-discover (paths, commands, values)\n"
-        f"- files you wrote (paths) and what each holds\n- your next step\n"
-        f"No logs, code or command output. It is kept and shown after every trim; if you already have one, update it "
-        f"(str_replace) only when the goal, plan or a key fact changed.</compact-scratchpad-nudge>"
+        f"- objective: the goal and how it is checked\n"
+        f"- facts: facts you would otherwise re-discover (paths, commands, values) and decisions and why\n"
+        f"- changes: files you wrote (paths) and what each holds\n"
+        f"- verification: what you ran and what passed or failed\n"
+        f"- dead_ends: approaches that failed and why\n"
+        f"- remaining_plan: your next steps\n"
+        f"No logs, code or command output. The pad is kept and shown after every trim; update it only when the "
+        f"goal, plan or a key fact changed.</compact-scratchpad-nudge>"
     )
 
 
