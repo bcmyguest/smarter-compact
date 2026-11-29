@@ -13,29 +13,43 @@ The scratchpad is a small notes file the agent keeps for its own task state. Eve
 
 ## Nudge
 
-When the estimated prompt passes `CONTEXT_SCRATCHPAD_NUDGE_AT` (default `0.75`) of the trim threshold, the proxy attaches one `<compact-scratchpad-nudge>` block to the newest user or tool-result item: system-role text after it when the client already sends mid-conversation system messages, else inline in `<system-reminder>` tags ([note placement](context-store.md#note-placement)). The text is fixed for a session and tool name and stays on that item, byte for byte, until the next trim, so the prompt cache misses once. It tells the agent to save its notes and keep working (the nudge is automatic, not a stopping point, and the user is not waiting for an update), and to create a pad if it has none, listing what to note for itself:
+When the estimated prompt passes `CONTEXT_SCRATCHPAD_NUDGE_AT` (default `0.75`) of the trim threshold, the proxy attaches one `<compact-scratchpad-nudge>` block to the newest user or tool-result item: system-role text after it when the client already sends mid-conversation system messages, else inline in `<system-reminder>` tags ([note placement](context-store.md#note-placement)). The text is fixed for a session and tool name and stays on that item, byte for byte, until the next trim, so the prompt cache misses once. It tells the agent to save its notes and keep working (the nudge is automatic, not a stopping point, and the user is not waiting for an update), to write them with `command="update"` — one field per section, an omitted field keeping its value — and to note for itself:
 
-- goal and how it is checked
-- what works, what fails
-- decisions and why
-- facts it would otherwise re-discover (paths, commands, values)
-- files it wrote (paths) and what each holds
-- its next step
+- `objective`: the goal and how it is checked
+- `facts`: facts it would otherwise re-discover (paths, commands, values) and decisions and why
+- `changes`: files it wrote (paths) and what each holds
+- `verification`: what it ran and what passed or failed
+- `dead_ends`: approaches that failed and why
+- `remaining_plan`: its next steps
 
 and to leave out logs, code and command output. If a pad exists, it asks for an update only when the goal, plan or a key fact changed. The nudge re-arms after each trim. A request that trims sends no nudge, so a single step that jumps past the threshold skips it for that cycle. Nor does a request that cannot reach the tool: the nudge needs `smart_compact_scratchpad` in the request's tools, or, when Claude Code defers MCP tools behind ToolSearch, named in its deferred-tool list.
 
 ## Tool
 
-`smart_compact_scratchpad(session_id, command, ...)`, offered unless `CONTEXT_SCRATCHPAD=0`. The commands follow [Anthropic's memory tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool):
+`smart_compact_scratchpad(session_id, command, ...)`, offered unless `CONTEXT_SCRATCHPAD=0`. The commands follow [Anthropic's memory tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool), with six section fields added:
 
 | Command | Arguments | Effect |
 | --- | --- | --- |
 | `view` | none | The pad with numbered lines |
-| `create` | `file_text` | Replaces the whole pad |
+| `update` | any of the six section fields | Sets each section passed; an omitted one keeps its value, an empty string clears it |
+| `create` | `file_text` or section fields | Replaces the whole pad |
 | `str_replace` | `old_str`, `new_str` | Replaces `old_str`, which must occur exactly once |
 | `insert` | `insert_line`, `insert_text` | Inserts after line `insert_line` (`0` = top) |
 
-The pad is capped at 2,500 characters. An edit whose result would exceed the cap fails with the current size and the cap, and leaves the file unchanged. Writes are atomic (temp file and rename). The file is `<store root>/scratchpad/<sid>.md` ([context store](context-store.md#location)).
+The pad holds six sections, the same names and order as ai-collab's session pad ([lib/pad.ts](https://github.com/bcmyguest/ai-collab/blob/main/lib/pad.ts)), so the two share one format (ai-collab's `plan` is `remaining_plan` here, and its runner-owned `constraints` section has no counterpart). Each section holds what the nudge lists, under its cap:
+
+| Section | Holds | Cap |
+| --- | --- | --- |
+| `objective` | the goal and how it is checked | 300 |
+| `facts` | facts and decisions you would otherwise re-discover | 600 |
+| `changes` | files written and what each holds | 400 |
+| `verification` | what was run and what passed or failed | 400 |
+| `dead_ends` | approaches that failed and why | 300 |
+| `remaining_plan` | the next steps | 350 |
+
+The file is the sections rendered as markdown: `## Objective`, `## Facts and decisions`, `## Changes`, `## Verification`, `## Dead ends`, `## Remaining plan`, in that order, empty sections omitted, sections separated by a blank line. The total cap stays 2,500 characters; the section caps sum to 2,350 and the six headings fit inside the rest, so a pad at every section cap still fits the total. An edit whose result would exceed a section cap or the total fails with the sizes and the caps, and leaves the file unchanged. Writes are atomic (temp file and rename). The file is `<store root>/scratchpad/<sid>.md` ([context store](context-store.md#location)).
+
+Free text still works and old pads lose nothing. `create`'s `file_text` stores the text as given; a pad with no `## ` headings reads as the `facts` section — facts is the catch-all bucket — and an unknown heading keeps its line and its lines, filed under facts. The next `update` re-renders the whole pad under the section headings.
 
 ## At a trim
 
