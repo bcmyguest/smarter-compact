@@ -1,0 +1,108 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { SCRATCHPAD_MAX_CHARS } from "../plugin/lib/context-trim.mjs";
+import { callContextStoreTool, contextStoreTools } from "../plugin/lib/mcp/context-store.mjs";
+import { rmHome } from "./rm-home.mjs";
+
+// The six-section scratchpad on the MCP tool: update, create, migration; free-text cases stay in tests/scratchpad.test.mjs.
+
+const SID = "sess-1";
+const padEnv = (home) => ({ HOME: home, SMARTER_COMPACT_STATE_DIR: home, CONTEXT_SCRATCHPAD: "1" });
+const call = (home, args) => callContextStoreTool("smart_compact_scratchpad", { session_id: SID, ...args }, { env: padEnv(home) });
+const padFile = (home) => path.join(home, "context", "scratchpad", `${SID}.md`);
+const readPad = (home) => fs.readFileSync(padFile(home), "utf8");
+
+function withHome(fn) {
+  return async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "sc-sect-"));
+    try { await fn(home); } finally { rmHome(home); }
+  };
+}
+
+function writePad(home, text) {
+  fs.mkdirSync(path.dirname(padFile(home)), { recursive: true });
+  fs.writeFileSync(padFile(home), text);
+}
+
+test("update writes sections under headings, in order, empty ones omitted", withHome(async (home) => {
+  await call(home, { command: "update", objective: "ship the pad", facts: "store root is ~/context" });
+  assert.equal(readPad(home), "## Objective\nship the pad\n\n## Facts and decisions\nstore root is ~/context");
+  await call(home, { command: "update", changes: "core.py: the nudge", verification: "npm test green",
+    dead_ends: "yaml config: wrong key", remaining_plan: "docs" });
+  assert.equal(readPad(home), [
+    "## Objective", "ship the pad", "",
+    "## Facts and decisions", "store root is ~/context", "",
+    "## Changes", "core.py: the nudge", "",
+    "## Verification", "npm test green", "",
+    "## Dead ends", "yaml config: wrong key", "",
+    "## Remaining plan", "docs",
+  ].join("\n"));
+}));
+
+test("an omitted section keeps its value and an empty string clears it", withHome(async (home) => {
+  await call(home, { command: "update", objective: "goal", facts: "keep me" });
+  await call(home, { command: "update", objective: "new goal" });
+  assert.equal(readPad(home), "## Objective\nnew goal\n\n## Facts and decisions\nkeep me");
+  await call(home, { command: "update", facts: "   " });
+  assert.equal(readPad(home), "## Objective\nnew goal");
+}));
+
+test("update needs at least one section and only takes strings", withHome(async (home) => {
+  await assert.rejects(() => call(home, { command: "update" }), /update needs at least one of objective/);
+  await assert.rejects(() => call(home, { command: "update", facts: 5 }), /update needs facts \(a string\)/);
+  assert.ok(!fs.existsSync(padFile(home)));
+}));
+
+test("a free-text pad reads as the facts section and nothing is lost", withHome(async (home) => {
+  writePad(home, "goal: X\nfact: the cap is 2500");
+  await call(home, { command: "update", objective: "migrate me" });
+  assert.equal(readPad(home), "## Objective\nmigrate me\n\n## Facts and decisions\ngoal: X\nfact: the cap is 2500");
+}));
+
+test("an unknown heading and its lines join the facts section", withHome(async (home) => {
+  writePad(home, "## Notes\nloose end");
+  await call(home, { command: "update", objective: "o" });
+  assert.equal(readPad(home), "## Objective\no\n\n## Facts and decisions\n## Notes\nloose end");
+}));
+
+test("a section over its cap fails and leaves the pad unchanged", withHome(async (home) => {
+  await call(home, { command: "update", objective: "o" });
+  await assert.rejects(() => call(home, { command: "update", facts: "f".repeat(601) }),
+    /facts would be 601 characters, over its 600 cap/);
+  assert.equal(readPad(home), "## Objective\no");
+}));
+
+test("the total cap still guards a legacy free-text pad", withHome(async (home) => {
+  writePad(home, "x".repeat(SCRATCHPAD_MAX_CHARS));
+  // The rewrite adds "## Objective\no\n\n## Facts and decisions\n" (39 characters) ahead of the legacy text.
+  await assert.rejects(() => call(home, { command: "update", objective: "o" }),
+    new RegExp(`would be ${SCRATCHPAD_MAX_CHARS + 39} characters, over the ${SCRATCHPAD_MAX_CHARS} cap`));
+  assert.equal(readPad(home), "x".repeat(SCRATCHPAD_MAX_CHARS));
+}));
+
+test("create with section fields replaces the whole pad", withHome(async (home) => {
+  await call(home, { command: "update", facts: "old" });
+  await call(home, { command: "create", objective: "fresh", remaining_plan: "step 1" });
+  assert.equal(readPad(home), "## Objective\nfresh\n\n## Remaining plan\nstep 1");
+  await assert.rejects(() => call(home, { command: "create", file_text: "t", objective: "x" }), /not both/);
+  await assert.rejects(() => call(home, { command: "create" }), /create needs file_text/);
+}));
+
+test("str_replace and insert still edit a sectioned pad", withHome(async (home) => {
+  await call(home, { command: "update", objective: "old goal", remaining_plan: "step 1" });
+  await call(home, { command: "str_replace", old_str: "old goal", new_str: "new goal" });
+  await call(home, { command: "insert", insert_line: 5, insert_text: "step 2" });
+  assert.equal(readPad(home), "## Objective\nnew goal\n\n## Remaining plan\nstep 1\nstep 2");
+}));
+
+test("the schema offers update and the six section fields", () => {
+  const tool = contextStoreTools({}).find((t) => t.name === "smart_compact_scratchpad");
+  assert.ok(tool.inputSchema.properties.command.enum.includes("update"));
+  for (const key of ["objective", "facts", "changes", "verification", "dead_ends", "remaining_plan"]) {
+    assert.equal(tool.inputSchema.properties[key].type, "string", key);
+  }
+  assert.match(tool.description, /six sections/);
+});

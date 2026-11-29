@@ -49,7 +49,27 @@ const SQL_MAX_CHARS = 10_000;
 const STATUS_MAX_HOURS = 24 * 30;
 // CONTEXT_SCRATCHPAD: the pad's cap; the proxy injects at most this much (SCRATCHPAD_MAX_CHARS in core.py).
 export const SCRATCHPAD_MAX_CHARS = 2500;
-const SCRATCHPAD_COMMANDS = ["view", "create", "str_replace", "insert"];
+const SCRATCHPAD_COMMANDS = ["view", "update", "create", "str_replace", "insert"];
+// The pad's six sections, in render order; the same section names ai-collab's session pad writes (lib/pad.ts).
+export const SCRATCHPAD_SECTIONS = ["objective", "facts", "changes", "verification", "dead_ends", "remaining_plan"];
+// The heading each section carries in the pad file; the shared rendering words with ai-collab's pad.
+const SCRATCHPAD_HEADINGS = {
+  objective: "Objective", facts: "Facts and decisions", changes: "Changes",
+  verification: "Verification", dead_ends: "Dead ends", remaining_plan: "Remaining plan",
+};
+// One section's cap on a written value; the caps sum to 2,350 and the six headings fit inside the rest of the total.
+const SCRATCHPAD_SECTION_MAX = { objective: 300, facts: 600, changes: 400, verification: 400, dead_ends: 300, remaining_plan: 350 };
+// What each section holds; the tool schema and the nudge teach the same list.
+const SCRATCHPAD_GLOSS = {
+  objective: "the goal and how it is checked",
+  facts: "facts you would otherwise re-discover (paths, commands, values) and decisions and why",
+  changes: "files you wrote (paths) and what each holds",
+  verification: "what you ran and what passed or failed",
+  dead_ends: "approaches that failed and why",
+  remaining_plan: "your next steps",
+};
+// Heading text back to its section key, for reading a pad file.
+const SCRATCHPAD_KEYS_BY_HEADING = Object.fromEntries(Object.entries(SCRATCHPAD_HEADINGS).map(([key, head]) => [head, key]));
 /** Words that may not appear outside string literals and quoted identifiers in smart_compact_sql. */
 const SQL_FORBIDDEN = new Set([
   "ATTACH", "DETACH", "PRAGMA", "INSERT", "UPDATE", "DELETE", "UPSERT", "CREATE", "DROP", "ALTER",
@@ -198,19 +218,26 @@ export const SCRATCHPAD_MCP_TOOL = {
   name: "smart_compact_scratchpad",
   title: "Task scratchpad that survives context trims",
   description:
-    "A small per-session notes file for your own task state (goal and how it is checked, what works and fails, "
-    + "decisions and why, facts you would otherwise re-discover, your next step); no logs, code or command output. "
-    + "It persists across context trims and every trim note shows it: write it once, then update it when the goal, "
-    + "plan or a key fact changes. "
-    + `view returns numbered lines; create replaces the whole pad; str_replace needs old_str to occur exactly once; `
-    + `insert adds insert_text after line insert_line (0 = top). At most ${SCRATCHPAD_MAX_CHARS} characters.`,
+    "A small per-session notes file for your own task state, in six sections: "
+    + SCRATCHPAD_SECTIONS.map((key) => `${key} (${SCRATCHPAD_GLOSS[key]})`).join(", ")
+    + "; no logs, code or command output. It persists across context trims and every trim note shows it: write it "
+    + "once, then update it when the goal, plan or a key fact changes. update sets every section you pass (an "
+    + "omitted one keeps its value, an empty string clears it); create replaces the whole pad with file_text or "
+    + "with the sections you pass; view returns numbered lines; str_replace needs old_str to occur exactly once; "
+    + "insert adds insert_text after line insert_line (0 = top). At most "
+    + `${SCRATCHPAD_MAX_CHARS} characters in all; per section: `
+    + SCRATCHPAD_SECTIONS.map((key) => `${key} ${SCRATCHPAD_SECTION_MAX[key]}`).join(", ") + ".",
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   inputSchema: {
     type: "object",
     properties: {
       session_id: { type: "string", description: "Session id from the [smarter-compact: …] pointer or nudge" },
       command: { type: "string", enum: SCRATCHPAD_COMMANDS },
-      file_text: { type: "string", description: "create: the pad's full text" },
+      file_text: { type: "string", description: "create: the pad's full text; free text without section headings reads as the facts section" },
+      ...Object.fromEntries(SCRATCHPAD_SECTIONS.map((key) => [key, {
+        type: "string",
+        description: `${key}: ${SCRATCHPAD_GLOSS[key]}; at most ${SCRATCHPAD_SECTION_MAX[key]} characters`,
+      }])),
       old_str: { type: "string", description: "str_replace: text that occurs exactly once in the pad" },
       new_str: { type: "string", description: "str_replace: its replacement (default empty)" },
       insert_line: { type: "number", description: "insert: line number to insert after (0 = top)" },
@@ -773,7 +800,48 @@ function forget(args, env) {
   };
 }
 
-/** smart_compact_scratchpad: view/create/str_replace/insert on the session's pad, capped at SCRATCHPAD_MAX_CHARS. */
+/** The pad file's text split into the six sections; free text and unknown headings read as facts, so nothing is lost. */
+function parsePad(text) {
+  const bodies = Object.fromEntries(SCRATCHPAD_SECTIONS.map((key) => [key, []]));
+  let key = "facts"; // text before the first heading is free text, which reads as the facts section
+  for (const line of String(text ?? "").split("\n")) {
+    const named = /^## (.*)$/.exec(line);
+    if (named) {
+      const found = SCRATCHPAD_KEYS_BY_HEADING[named[1].trim()];
+      key = found ?? "facts";
+      if (!found) bodies.facts.push(line); // an unknown heading keeps its line, filed under facts
+      continue;
+    }
+    bodies[key].push(line);
+  }
+  return Object.fromEntries(SCRATCHPAD_SECTIONS.map((k) => [k, bodies[k].join("\n").trim()]));
+}
+
+/** The pad file's text: each non-empty section under its heading, in SCRATCHPAD_SECTIONS order. */
+function renderPad(sections) {
+  return SCRATCHPAD_SECTIONS
+    .map((key) => [key, String(sections[key] ?? "").trim()])
+    .filter(([, body]) => body)
+    .map(([key, body]) => `## ${SCRATCHPAD_HEADINGS[key]}\n${body}`)
+    .join("\n\n");
+}
+
+/** The section fields an argument set carries, each trimmed and within its cap; an omitted key is absent, "" clears. */
+function sectionUpdates(args, command) {
+  const out = {};
+  for (const key of SCRATCHPAD_SECTIONS) {
+    if (args[key] === undefined) continue;
+    if (typeof args[key] !== "string") throw new Error(`${command} needs ${key} (a string)`);
+    const body = args[key].trim();
+    if (body.length > SCRATCHPAD_SECTION_MAX[key]) {
+      throw new Error(`${key} would be ${body.length} characters, over its ${SCRATCHPAD_SECTION_MAX[key]} cap; unchanged`);
+    }
+    out[key] = body;
+  }
+  return out;
+}
+
+/** smart_compact_scratchpad: view/update/create/str_replace/insert on the session's pad, capped at SCRATCHPAD_MAX_CHARS. */
 function scratchpad(args, env) {
   const sid = sanitizeSessionId(args.session_id);
   const command = String(args.command ?? "");
@@ -794,7 +862,15 @@ function scratchpad(args, env) {
     const lines = text ? text.split("\n").map((line, i) => `${String(i + 1).padStart(6)}\t${line}`).join("\n") : "";
     return { session_id: sid, chars: text.length, max_chars: SCRATCHPAD_MAX_CHARS, text: lines };
   } else if (command === "create") {
-    next = string("file_text");
+    const given = sectionUpdates(args, command);
+    if (Object.keys(given).length && typeof args.file_text === "string") {
+      throw new Error("create takes file_text or section fields, not both");
+    }
+    next = Object.keys(given).length ? renderPad(given) : string("file_text");
+  } else if (command === "update") {
+    const given = sectionUpdates(args, command);
+    if (!Object.keys(given).length) throw new Error(`update needs at least one of ${SCRATCHPAD_SECTIONS.join(", ")}`);
+    next = renderPad({ ...parsePad(text), ...given });
   } else if (command === "str_replace") {
     const old = string("old_str");
     const count = old ? text.split(old).length - 1 : 0;
