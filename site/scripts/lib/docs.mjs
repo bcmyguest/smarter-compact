@@ -69,6 +69,13 @@ export const PAGES = [
     description: 'ContextBench results for smart compaction: answer quality, wall time, cost and prompt-cache hits.',
   },
   {
+    slug: 'roadmap',
+    source: 'docs/roadmap.md',
+    group: 'Guides',
+    title: 'Roadmap',
+    description: 'Planned changes in order, with the research behind each.',
+  },
+  {
     slug: 'context-proxy',
     source: 'docs/context-proxy.md',
     group: 'Guides',
