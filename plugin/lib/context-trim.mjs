@@ -1349,14 +1349,17 @@ export function scratchpadNudge(sid, names) {
   const load = names.scratchpadLoad ? ` (load it first by calling ${names.scratchpadLoad})` : "";
   return "<compact-scratchpad-nudge>Your context will be trimmed soon: older turns will be removed. Save your "
     + "notes, then keep working: this is automatic, not a stopping point. The user is not waiting for an update. "
-    + `If you have no scratchpad yet, create one with ${names.scratchpad}(session_id="${sid}", `
-    + `command="create", file_text=...)${load}, at most ${SCRATCHPAD_MAX_CHARS} characters. Notes for yourself, `
-    + "tersely:\n"
-    + "- goal and how it is checked\n- what works, what fails\n- decisions and why\n"
-    + "- facts you would otherwise re-discover (paths, commands, values)\n"
-    + "- files you wrote (paths) and what each holds\n- your next step\n"
-    + "No logs, code or command output. It is kept and shown after every trim; if you already have one, update it "
-    + "(str_replace) only when the goal, plan or a key fact changed.</compact-scratchpad-nudge>";
+    + `Write them with ${names.scratchpad}(session_id="${sid}", command="update", objective=..., facts=..., `
+    + "changes=..., verification=..., dead_ends=..., remaining_plan=...)" + load + ": each field is optional and an "
+    + `omitted one keeps its value, at most ${SCRATCHPAD_MAX_CHARS} characters in all. Notes for yourself, tersely:\n`
+    + "- objective: the goal and how it is checked\n"
+    + "- facts: facts you would otherwise re-discover (paths, commands, values) and decisions and why\n"
+    + "- changes: files you wrote (paths) and what each holds\n"
+    + "- verification: what you ran and what passed or failed\n"
+    + "- dead_ends: approaches that failed and why\n"
+    + "- remaining_plan: your next steps\n"
+    + "No logs, code or command output. The pad is kept and shown after every trim; update it only when the "
+    + "goal, plan or a key fact changed.</compact-scratchpad-nudge>";
 }
 
 /** True when the request offers the scratchpad tool, or Claude Code's deferred-tool list names it; proxy scratchpad_available. */
