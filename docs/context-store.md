@@ -17,6 +17,7 @@ Root: `$SMARTER_COMPACT_STATE_DIR/context`, default `~/.local/share/smarter-comp
 | `sessions/<sid>.trim.json` | proxy | proxy | Proxy-private trim state (cut point, fingerprints, reported-usage samples for the token estimate, see [context-proxy.md](context-proxy.md#token-estimate)). Other components must not depend on its shape. |
 | `sessions/<sid>.db` (+ `-wal`, `-shm`) | proxy | MCP `smart_compact_search`, `smart_compact_sql`, shell `sqlite3` | [Session database](#session-database): every message of the session, in or out of context. The only store of record for message content. |
 | `blobs/<id>.txt` | proxy, OpenCode 2 plugin | MCP `smart_compact_get` | Full text of a compressed or [cleared](clearing.md) tool result, served back in 12,000-char pages. `id` = first 16 hex chars of SHA-256 of the UTF-8 content. |
+| `blobs/<id>.json` | proxy, OpenCode 2 plugin | MCP `smart_compact_get` | [Freshness mark](#freshness-marks) for `blobs/<id>.txt`: the single file the stored result read, plus its mtime and size at store time. Absent when the result read no single file, the file could not be stat'ed, or the blob predates the record |
 | `scratchpad/<sid>.md` | MCP `smart_compact_scratchpad` | proxy | The agent's six-section pad (unless `CONTEXT_SCRATCHPAD=0`). Every trim copies it, capped at 2,500 characters, into the start of the note under a possibly-stale label, keeps the file, and saves a snapshot `<sid>.<n>.md` (n the next free integer). |
 | `tool-calls.jsonl` | MCP `smart_compact_*` tools | `smarter-compact context stats` | One JSON line per search / sql / get call (`at`, `tool`, hit/row/char counts). Best-effort telemetry; not part of the session rewrite contract. Moves to `tool-calls.jsonl.1` at 5 MB, replacing the previous generation; stats read both. |
 | `.ttl-stamp` | proxy, MCP server | proxy, MCP server | Empty; its mtime records the last [retention](#retention) sweep |
@@ -296,9 +297,27 @@ Forgets one string (a pasted key, password or other secret) without deleting its
 
 The result counts rows, sessions changed, blobs and scratchpads; it never echoes the text.
 
+## Freshness marks
+
+`smart_compact_get` hands back an old tool result; if the file that result read has changed since, the agent could trust stale contents. So when a blob is first written from a result whose call read exactly one file — a `read` / `read_file` / `view` call with a path argument, or a shell `cat` / `sed -n` / `head` / `tail` of one file (the tool names and argument keys of the [ledger](clearing.md#ledger-context_ledger)) — the writer also records `blobs/<id>.json`:
+
+```json
+{"at": "2026-11-29T17:00:00Z", "mtime_ms": 1764400000123, "path": "/repo/main.c", "size": 4096}
+```
+
+`path` is the call's path argument, made absolute against the session's registered cwd when it was relative; `mtime_ms` and `size` are the file's at store time; `at` is the store time. First writer wins. A result that read no single file records nothing, and nothing is recorded when the file cannot be stat'ed — a proxy in its container never sees the agent's files, so its blobs simply carry no record. The TTL sweep deletes a sidecar together with its blob.
+
+On `smart_compact_get(id)`, when a record exists the server stats the file now. Unchanged (same mtime and size): the result comes back exactly as before. Changed or gone: one line is prepended to the text:
+
+```
+[smarter-compact: stale — /repo/main.c changed since this result (2026-11-29T17:00:00Z); re-read it before relying on it]
+```
+
+with `was deleted` for a missing file. Any error checking — unreadable record, relative path, missing figures, a stat failure that is not ENOENT — returns the result as today; the check never fails a get. Old blobs without a record return as today.
+
 ## Retention
 
-`CONTEXT_STORE_TTL_DAYS` (default 30; `0` keeps everything). At start, the proxy (on a daemon thread) and the MCP server sweep `sessions/`, at most once a day: when `.ttl-stamp` is older than 24 h or missing, they touch it and delete every session whose newest file is older than the TTL. A session's files are grouped by suffix (`.db`, `.db-wal`, `.db-shm`, `.json`, `.trim.json`, `.force`, `.log.jsonl`); dot files and other names are left alone. After session cleanup, the same pass deletes orphaned `blobs/<id>.txt` files that no remaining `messages.blob_id` references and that are not the blob id of a remaining `tool_result` row's text (the blob a cleared result's placeholder names), nor of a string in a remaining `tool_use` row's input long enough to be cleared (the blob a cleared input's placeholder names; blobs are content-addressed and shared across sessions). If any remaining session database cannot be opened, the blob pass is skipped for that run. A writer that finds its cached database deleted or replaced reopens it on the next request.
+`CONTEXT_STORE_TTL_DAYS` (default 30; `0` keeps everything). At start, the proxy (on a daemon thread) and the MCP server sweep `sessions/`, at most once a day: when `.ttl-stamp` is older than 24 h or missing, they touch it and delete every session whose newest file is older than the TTL. A session's files are grouped by suffix (`.db`, `.db-wal`, `.db-shm`, `.json`, `.trim.json`, `.force`, `.log.jsonl`); dot files and other names are left alone. After session cleanup, the same pass deletes orphaned `blobs/<id>.txt` files that no remaining `messages.blob_id` references and that are not the blob id of a remaining `tool_result` row's text (the blob a cleared result's placeholder names), nor of a string in a remaining `tool_use` row's input long enough to be cleared (the blob a cleared input's placeholder names; blobs are content-addressed and shared across sessions). A freshness record `blobs/<id>.json` goes whenever its `blobs/<id>.txt` goes. If any remaining session database cannot be opened, the blob pass is skipped for that run. A writer that finds its cached database deleted or replaced reopens it on the next request.
 
 **Contents.** The store holds tool output verbatim, unredacted, as Claude Code's own `~/.claude/projects/*.jsonl` transcripts do; redaction would break exact recall of values such as keys. `sessions/` and `blobs/` are mode 700, session files mode 600.
 

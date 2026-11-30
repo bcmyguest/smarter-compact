@@ -9,7 +9,7 @@ Planned changes, in order. Each row is unbuilt until its PR lands. Work starts a
 | 3 | A recap-restart mode, opt-in beside `CONTEXT_EVICTION`: at the threshold the agent writes the six-part recap, and the request becomes system prompt, task and recap, instead of a trim that keeps older turns. | [1]: Opus 4.5 rose from 70.0 to 74.8 on SWE-bench Verified, GPT 5.6 Sol from 84.4 to 88.8. The scratchpad has cut cost with no pass-rate gain so far ([Observed use](scratchpad.md#observed-use)). | M |
 | 4 | Finish the Compact-Bench run ([benchmarks](benchmarks.md)), adding the recap-restart mode and a 48K threshold as arms. Paid model runs; needs approval first. | Tests 1–3 on real SWE-bench sessions instead of ContextBench. | M |
 | 5 | A hook-only tier for Claude Code and Codex: no proxy; the pad and recap go in through `PreCompact` and the session start after compaction, and search stays on MCP. | The proxy needs LiteLLM `1.109.0rc1` and Node 24 and breaks Claude Code Remote Control ([README](../README.md)). ai-collab can adopt this tier. | M |
-| 6 | Freshness marks: when `smart_compact_get` returns an old tool result for a file that changed since, mark it stale. | MemTrace [2] re-checks memory against the current repo: +21.2 pass@1 on DeepSWE. | S–M |
+| 6 | **Done.** Freshness marks: when `smart_compact_get` returns an old tool result for a file that changed since, mark it stale. | MemTrace [2] re-checks memory against the current repo: +21.2 pass@1 on DeepSWE. | S–M |
 
 Later: a loop detector that resets a looping agent to a checkpoint with a short lessons note [3][4].
 
