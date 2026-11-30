@@ -81,7 +81,8 @@ def _input_value(text):
 
 
 def sweep_orphan_blobs(root):
-    """Delete blobs/<id>.txt with no remaining messages.blob_id reference. Returns deleted ids, sorted.
+    """Delete blobs/<id>.txt (and its freshness sidecar) with no remaining messages.blob_id reference. Returns
+    deleted ids, sorted.
 
     Skips the whole pass when any remaining session database cannot be opened (fail closed).
     """
@@ -96,16 +97,22 @@ def sweep_orphan_blobs(root):
     except OSError:
         return []
     for entry in entries:
-        if not entry.name.endswith(".txt") or not entry.is_file(follow_symlinks=False):
+        if not entry.is_file(follow_symlinks=False):
             continue
-        bid = entry.name[:-4]
+        if entry.name.endswith(".txt"):
+            bid, is_blob = entry.name[:-4], True
+        elif entry.name.endswith(".json"):
+            bid, is_blob = entry.name[:-5], False
+        else:
+            continue
         if bid in refs:
             continue
         try:
             os.unlink(entry.path)
         except FileNotFoundError:
             continue
-        deleted.append(bid)
+        if is_blob:
+            deleted.append(bid)
     return sorted(deleted)
 
 

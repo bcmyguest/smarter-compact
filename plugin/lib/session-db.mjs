@@ -816,8 +816,9 @@ export function referencedBlobIds(sessionsDir) {
 }
 
 /**
- * Delete blobs/<id>.txt with no remaining messages.blob_id reference (ttl.py sweep_orphan_blobs).
- * Returns deleted ids, sorted. Skips the whole pass when any remaining session database is unreadable.
+ * Delete blobs/<id>.txt (and its freshness sidecar) with no remaining messages.blob_id reference (ttl.py
+ * sweep_orphan_blobs). Returns deleted ids, sorted. Skips the whole pass when any remaining session database
+ * is unreadable.
  */
 export function sweepOrphanBlobs(root) {
   const refs = referencedBlobIds(path.join(root, "sessions"));
@@ -827,14 +828,21 @@ export function sweepOrphanBlobs(root) {
   try { names = fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
   const deleted = [];
   for (const entry of names) {
-    if (!entry.isFile() || !entry.name.endsWith(".txt")) continue;
-    const bid = entry.name.slice(0, -".txt".length);
+    if (!entry.isFile()) continue;
+    let bid;
+    let isBlob = false;
+    if (entry.name.endsWith(".txt")) {
+      bid = entry.name.slice(0, -".txt".length);
+      isBlob = true;
+    } else if (entry.name.endsWith(".json")) {
+      bid = entry.name.slice(0, -".json".length);
+    } else continue;
     if (refs.has(bid)) continue;
     try { fs.unlinkSync(path.join(dir, entry.name)); } catch (error) {
       if (error?.code !== "ENOENT") throw error;
       continue;
     }
-    deleted.push(bid);
+    if (isBlob) deleted.push(bid);
   }
   return deleted.sort();
 }
