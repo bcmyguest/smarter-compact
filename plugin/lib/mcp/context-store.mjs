@@ -33,6 +33,8 @@ const EXCERPT_CHARS = 400;
 const BLOB_PAGE_CHARS = 12_000;
 const BLOB_MAX_CHARS = 100_000; // ceiling for an explicit max_chars
 const BLOB_ID_RE = /^[0-9a-f]{16}$/;
+// Sidecar next to blobs/<id>.txt naming the file a stored read came from (docs/context-store.md "Freshness marks").
+const SOURCE_SUFFIX = ".json";
 const PATTERN_MAX_CHARS = 200;
 const PATTERN_BUDGET_MS = 1000;
 const CONTEXT_MAX = 5;
@@ -133,7 +135,9 @@ export const CONTEXT_STORE_MCP_TOOLS = [
       + 'or a smart_compact_search blob_ids entry. '
       + `Returns at most ${BLOB_PAGE_CHARS} characters per call so one recall cannot re-inflate the window the trim `
       + `just freed: page on with the offset its first line names, or pass max_chars (up to ${BLOB_MAX_CHARS}) when the whole `
-      + "result really is needed at once.",
+      + "result really is needed at once. "
+      + "When the file a stored result read has changed or was deleted since it was stored, the first line marks the "
+      + "result stale: re-read the file before relying on it.",
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: "object",
@@ -895,6 +899,35 @@ function scratchpad(args, env) {
   return { session_id: sid, command, chars: next.length, max_chars: SCRATCHPAD_MAX_CHARS };
 }
 
+/** The one line smart_compact_get prepends when the file a stored read came from is no longer what it was. */
+function staleLine(file, verb, at) {
+  return `[smarter-compact: stale — ${file} ${verb} since this result (${at}); re-read it before relying on it]`;
+}
+
+/**
+ * The freshness mark for a blob: one line when the file its record names changed or vanished since store time.
+ * "" when it is unchanged, was never recorded (old blobs), carries no stat baseline, or anything fails —
+ * smart_compact_get never throws over freshness.
+ */
+function staleNote(blobsDir, id) {
+  let rec;
+  try {
+    rec = JSON.parse(fs.readFileSync(path.join(blobsDir, `${id}${SOURCE_SUFFIX}`), "utf8"));
+  } catch {
+    return "";
+  }
+  if (!rec || typeof rec.path !== "string" || typeof rec.at !== "string" || !path.isAbsolute(rec.path)) return "";
+  if (!Number.isInteger(rec.mtime_ms) || !Number.isInteger(rec.size)) return "";
+  let st;
+  try {
+    st = fs.statSync(rec.path);
+  } catch (err) {
+    return err?.code === "ENOENT" ? staleLine(rec.path, "was deleted", rec.at) : "";
+  }
+  if (Math.floor(st.mtimeMs) === rec.mtime_ms && st.size === rec.size) return "";
+  return staleLine(rec.path, "changed", rec.at);
+}
+
 function getBlob(args, env) {
   const id = String(args.id ?? "").trim();
   if (!BLOB_ID_RE.test(id)) throw new Error("id must be exactly 16 lowercase hex characters");
@@ -903,12 +936,14 @@ function getBlob(args, env) {
   if (!Number.isInteger(page) || page < 1 || page > BLOB_MAX_CHARS) {
     throw new Error(`max_chars must be an integer 1-${BLOB_MAX_CHARS}`);
   }
+  const blobsDir = path.join(contextRoot(env), "blobs");
   let text;
   try {
-    text = fs.readFileSync(path.join(contextRoot(env), "blobs", `${id}.txt`), "utf8");
+    text = fs.readFileSync(path.join(blobsDir, `${id}.txt`), "utf8");
   } catch {
     return { id, found: false, text: "" };
   }
+  const stale = staleNote(blobsDir, id);
   const chunk = text.slice(offset, offset + page);
   const end = offset + chunk.length;
   return {
@@ -919,6 +954,7 @@ function getBlob(args, env) {
     page_chars: page,
     text: chunk,
     truncated: end < text.length,
+    ...(stale ? { stale } : {}),
     ...(end < text.length ? { next_offset: end } : {}),
   };
 }
@@ -932,7 +968,8 @@ export function toolResultText(name, data) {
   if (!data.found) return `[smart_compact_get id=${data.id}: not found]`;
   const end = data.offset + data.text.length;
   const more = data.truncated ? `; next page: offset=${data.next_offset}` : ", complete";
-  return `[smart_compact_get id=${data.id}: characters ${data.offset}-${end} of ${data.total_chars}${more}]\n${data.text}`;
+  const head = typeof data.stale === "string" && data.stale ? `${data.stale}\n` : "";
+  return `${head}[smart_compact_get id=${data.id}: characters ${data.offset}-${end} of ${data.total_chars}${more}]\n${data.text}`;
 }
 
 function contextStatusTool(args, env) {
