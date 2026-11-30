@@ -13,9 +13,9 @@ const PAD_HOOK_SCRIPT = path.join("plugin", "scripts", "smarter-compact-pad-hook
 const PAD_HOOK_MARKER = "smarter-compact-pad-hook.mjs";
 const PAD_HOOK_TIMEOUT = 10;
 
-/** Shell-form command line; JSON.stringify quotes the path against spaces and Windows backslashes. */
+/** Shell-form command line; double quotes keep spaces, and Windows backslashes stay single. */
 export function padHookCommand(root) {
-  return `node ${JSON.stringify(path.join(root, PAD_HOOK_SCRIPT))}`;
+  return `node "${path.join(root, PAD_HOOK_SCRIPT).replace(/"/g, '\\"')}"`;
 }
 
 function hooksFile(agent, home) {
