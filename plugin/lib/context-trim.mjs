@@ -13,7 +13,7 @@ import path from "node:path";
 import { withProxyEnvSecrets } from "./brand.mjs";
 import { embeddingEndpoint } from "./local-embedding.mjs";
 import {
-  LEDGER_HEAD, LEDGER_MAX, REUSE_PREFIX, coreId, ledgerBlock, nudgeLine, reduceLog, walk,
+  LEDGER_HEAD, LEDGER_MAX, REUSE_PREFIX, coreId, effects, ledgerBlock, nudgeLine, reduceLog, walk,
 } from "./context-ledger.mjs";
 import { contextRoot, sanitizeSessionId } from "./context-store.mjs";
 import { blobRef, chain, dropSession, openSession, scheduleEmbedding, storeSettings } from "./session-db.mjs";
@@ -863,14 +863,17 @@ function maskInputs(message, ids, over) {
  * Write blobs/<id>.txt for each result the view shows as its maskPlaceholder, and each tool-input string it shows as
  * its inputPlaceholder, before the request leaves. Proxy _write_masked_blobs.
  */
-function writeMaskedBlobs(store, sent, shown) {
+function writeMaskedBlobs(store, sent, shown, record = () => {}) {
   for (const [j, x] of shown) {
     if (x === sent[j]) continue;
     const now = new Map(parts(x).filter((p) => p?.type === "tool-result").map((p) => [p.id, resultText(p.result)]));
     for (const p of parts(sent[j])) {
       if (p?.type !== "tool-result" || !now.has(p.id)) continue;
       const text = resultText(p.result);
-      if (now.get(p.id) === maskPlaceholder(text) && !compressedBlobId(text)) store.writeBlob(blobId(text), text);
+      if (now.get(p.id) === maskPlaceholder(text) && !compressedBlobId(text)) {
+        store.writeBlob(blobId(text), text);
+        record(blobId(text), p.id);
+      }
     }
     const inputs = new Map(parts(x).filter((p) => p?.type === "tool-call").map((p) => [p.id, p.input]));
     for (const p of parts(sent[j])) {
@@ -1166,7 +1169,7 @@ export function isErrorResult(isError, text) {
  * its reduceLog form, then compressed as usual; fresh the new decisions (text results after the last assistant
  * message that reduceLog takes). Proxy _log_reduced.
  */
-function logReduced(original, items, decisions, settings, store, skip = new Set()) {
+function logReduced(original, items, decisions, settings, store, skip = new Set(), record = () => {}) {
   const found = decisions.length ? dedupFound(original, decisions) : new Map();
   const last = lastAssistant(original);
   const fresh = [];
@@ -1187,10 +1190,14 @@ function logReduced(original, items, decisions, settings, store, skip = new Set(
       const r = text !== undefined && blobId(text) === d.bid ? reduceLog(text, 1) : null;
       if (!r) continue;
       store.writeBlob(r.id, text);
+      record(r.id, d.id);
       x = replacedResult(x, d.id, r.reduced);
     }
     if (x === original[j]) continue;
-    if (settings.compressOverTokens > 0) x = compressMessage(x, settings.compressOverTokens, (id, t) => store.writeBlob(id, t), skip);
+    if (settings.compressOverTokens > 0) x = compressMessage(x, settings.compressOverTokens, (id, t) => {
+      store.writeBlob(id, t);
+      record(id, ridOfText(x, t));
+    }, skip);
     out ??= [...items];
     out[j] = x;
   }
@@ -1673,6 +1680,61 @@ export class Store {
     this.ensure(this.blobs);
     this.writeAtomic(file, text);
   }
+
+  /** Freshness sidecar blobs/<id>.json for smart_compact_get; first writer wins, never throws. */
+  writeBlobSource(id, record) {
+    const file = path.join(this.blobs, `${id}.json`);
+    if (fs.existsSync(file)) return;
+    try {
+      this.ensure(this.blobs);
+      this.writeAtomic(file, pyDumps(record, true));
+    } catch { /* freshness is best-effort */ }
+  }
+}
+
+/** The record for a blob read from filePath (proxy freshness.source_record); null when stat fails: no baseline. */
+export function sourceRecord(filePath, cwd) {
+  const full = path.isAbsolute(filePath) || !cwd ? filePath : path.normalize(path.join(cwd, filePath));
+  let st;
+  try {
+    st = fs.statSync(full);
+  } catch {
+    return null; // not visible here (a containerized proxy): nothing to compare later
+  }
+  return { path: full, mtime_ms: Math.floor(st.mtimeMs), size: st.size, at: utcNow() };
+}
+
+/** {result id: path} for results of calls that read exactly one file (proxy freshness.read_paths). */
+export function readCallPaths(items) {
+  const out = new Map();
+  for (const [, rid, name, args] of ledgerSteps(items)) {
+    const reads = effects(name, args).filter((e) => e[0] === "read");
+    if (reads.length === 1 && reads[0][1]) out.set(rid, reads[0][1]);
+  }
+  return out;
+}
+
+/** record(bid, rid): write the freshness sidecar for a blob whose result read exactly one file (proxy _blob_recorder). */
+function blobRecorder(store, original, sid) {
+  let paths = null;
+  let cwd = null;
+  return (bid, rid) => {
+    if (paths === null) {
+      paths = readCallPaths(original);
+      const reg = store.registration(sid);
+      cwd = typeof reg?.cwd === "string" && reg.cwd ? reg.cwd : null;
+    }
+    const file = rid !== undefined ? paths.get(rid) : null;
+    if (!file) return;
+    const rec = sourceRecord(file, cwd);
+    if (rec) store.writeBlobSource(bid, rec);
+  };
+}
+
+/** The result id in message whose text is text: how a compress sink names a new blob's source. */
+function ridOfText(message, text) {
+  for (const [id, t] of resultTexts(message)) if (t === text) return id;
+  return undefined;
 }
 
 /** Serialize work per session; the plugin process may run hooks for one session concurrently. */
@@ -1719,9 +1781,12 @@ function recordEvent(store, sid, kind, fields, ts) {
 }
 
 
-function compressAll(messages, settings, store, skip = recallCallIds(messages)) {
+function compressAll(messages, settings, store, skip = recallCallIds(messages), record = () => {}) {
   if (settings.compressOverTokens <= 0) return messages;
-  return messages.map((m) => compressMessage(m, settings.compressOverTokens, (id, text) => store.writeBlob(id, text), skip));
+  return messages.map((m) => compressMessage(m, settings.compressOverTokens, (id, text) => {
+    store.writeBlob(id, text);
+    record(id, ridOfText(m, text));
+  }, skip));
 }
 
 const validMessages = (messages) => Array.isArray(messages) && messages.length > 0
@@ -1763,14 +1828,15 @@ export async function trimContext(request, settings, deps = {}) {
   const sid = sessionIdOf(request);
   if (!sid) return original;
   const store = new Store(settings.contextDir);
-  const items = compressAll(original, settings, store);
+  const record = blobRecorder(store, original, sid);
+  const items = compressAll(original, settings, store, recallCallIds(original), record);
   const roots = items.filter((m) => !isPinned(m));
   if (!roots.length) return original;
   const root = fingerprint(roots[0]);
   const first = firstUserIndex(items);
   const decorate = deps.decorate || ((m) => m);
   try {
-    return await trimSession(request, settings, deps, { original, sid, store, items, root, first, decorate });
+    return await trimSession(request, settings, deps, { original, sid, store, items, root, first, decorate, record });
   } catch (error) {
     // The caller logs and sends the request untrimmed; the session keeps the record.
     recordEvent(store, sid, "fail_open", { location: whereOf(error), error: error?.name || typeof error }, utcNow(deps.now?.()));
@@ -1778,7 +1844,7 @@ export async function trimContext(request, settings, deps = {}) {
   }
 }
 
-async function trimSession(request, settings, deps, { original, sid, store, items, root, first, decorate }) {
+async function trimSession(request, settings, deps, { original, sid, store, items, root, first, decorate, record }) {
   let trim = null;
   let trimmed = TRIM_NONE;
   const view = await withSessionLock(sid, async () => {
@@ -1796,7 +1862,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
     if (settings.logReduceOverChars > 0) {
       // CONTEXT_LOG_REDUCE_OVER_CHARS: decided on a result's first request, recorded, rendered on every later one.
       const logs = Array.isArray(state.logs) ? state.logs : [];
-      ({ items, fresh: logFresh } = logReduced(original, items, logs, settings, store, recallCallIds(original)));
+      ({ items, fresh: logFresh } = logReduced(original, items, logs, settings, store, recallCallIds(original), record));
       if (logFresh.length) {
         state.logs = [...logs, ...logFresh].slice(-LOG_MAX);
         store.saveTrim(sid, state);
@@ -2025,7 +2091,10 @@ async function trimSession(request, settings, deps, { original, sid, store, item
       : { state: null, reuse: [], nudges: [] };
     if (fresh.length || reuse.length) {
       // Recorded before the request leaves, so every later request renders the same pointer.
-      for (const [d, text] of [...fresh, ...reuse]) if (!compressedBlobId(text)) store.writeBlob(d.bid, text);
+      for (const [d, text] of [...fresh, ...reuse]) if (!compressedBlobId(text)) {
+        store.writeBlob(d.bid, text);
+        record(d.bid, d.id);
+      }
       state.dedup = [...raw, ...[...fresh, ...reuse].map(([d]) => d)].slice(-DEDUP_MAX);
       store.saveTrim(sid, state);
       if (settings.ledger) {
@@ -2047,7 +2116,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
       shown = new Map();
       rendered = render(sent, cut, note, first, gap, decorate, strip, clear, mode, shown, inputs, old, exempt);
     }
-    writeMaskedBlobs(store, sent, shown);
+    writeMaskedBlobs(store, sent, shown, record);
     storeMessages(store, sid, settings, original, sent, cut, shown, ts, deps);
     if (trim) recordEvent(store, sid, "trim", trim, ts);
     if (nudge) recordEvent(store, sid, "nudge", nudge, ts);
@@ -2111,7 +2180,8 @@ export async function compactionSummary(request, settings, deps = {}) {
   const sid = sessionIdOf(request);
   if (!sid) return null;
   const store = new Store(settings.contextDir);
-  const items = compressAll(original, settings, store);
+  const record = blobRecorder(store, original, sid);
+  const items = compressAll(original, settings, store, recallCallIds(original), record);
   const roots = items.filter((m) => !isPinned(m));
   if (!roots.length) return null;
   const root = fingerprint(roots[0]);
