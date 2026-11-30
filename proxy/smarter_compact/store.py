@@ -142,6 +142,14 @@ class Store:
             pass
         return text
 
+    def peek_scratchpad(self, sid):
+        """The pad's text without archiving a copy; "" when missing or blank."""
+        try:
+            text = (self.scratchpad / f"{sid}.md").read_bytes().decode("utf-8", "replace")
+        except OSError:
+            return ""
+        return text if text.strip() else ""
+
     # Blobs
     def write_blob(self, bid, text):
         path = self.blobs / f"{bid}.txt"
