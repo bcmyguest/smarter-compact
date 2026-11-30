@@ -101,6 +101,18 @@ SCRATCHPAD_TOOL = "smart_compact_scratchpad"
 # Heads the pad in every trim note; the pad persists across trims, so it may predate recent work.
 SCRATCHPAD_LABEL = "Your scratchpad, kept across trims (possibly stale; update it if the goal, plan or a key fact changed):"
 _SCRATCHPAD_TOOL_RE = re.compile(r"(?:^|[^a-z0-9])smart_compact_scratchpad$")
+# The six section lines the nudge and the recap instruction both list (docs/scratchpad.md).
+SCRATCHPAD_SECTIONS = (
+    "- objective: the goal and how it is checked\n"
+    "- facts: facts you would otherwise re-discover (paths, commands, values) and decisions and why\n"
+    "- changes: files you wrote (paths) and what each holds\n"
+    "- verification: what you ran and what passed or failed\n"
+    "- dead_ends: approaches that failed and why\n"
+    "- remaining_plan: your next steps\n"
+)
+# CONTEXT_RECAP_RESTART: heads the restart note; the pad is the whole recap of what left the context.
+RESTART_LABEL = ("Your context restarted from your scratchpad: the task, this pad and the newest turn are all "
+                 "that is in view. Earlier turns are stored, not summarized:")
 # Start of the message in which Claude Code names the MCP tools it defers behind ToolSearch.
 DEFERRED_TOOLS_HEAD = "deferred tools are now available via"
 # Tool name -> input keys naming the file it writes (Claude Code's file tools).
@@ -118,8 +130,8 @@ _EXIT_RE = re.compile(r"\bexit(?:ed with)?(?: code| status)?:? (-?\d+)", re.IGNO
 EVICT_KEYS = ("evict", "evict_batch", "evict_at", "evict_fp")
 # A thread entry's CONTEXT_STRIP_REASONING_EVERY state: the reasoning bound, its fingerprint, the last batch checked.
 REASON_KEYS = ("reason", "reason_fp", "reason_batch")
-# Keys a thread entry may hold without a cut: the scratchpad nudge, eviction and batched reasoning state.
-SIDE_KEYS = frozenset(("nudge_fp", "evict_fp", "reason_batch"))
+# Keys a thread entry may hold without a cut: the scratchpad nudge, eviction, batched reasoning and restart state.
+SIDE_KEYS = frozenset(("nudge_fp", "evict_fp", "reason_batch", "restart_fp"))
 # CONTEXT_LOG_REDUCE_OVER_CHARS decisions kept per session (trim state "logs"), oldest dropped first.
 LOG_MAX = 512
 # CONTEXT_COLD_TRIM / CONTEXT_CACHE_TTL_SPLIT: per thread root, the last request's arrival (epoch seconds) and the idle
@@ -348,12 +360,7 @@ def scratchpad_nudge(sid, names):
         f"changes=..., verification=..., dead_ends=..., remaining_plan=...){load}: each field is optional and an "
         f"omitted one keeps its value, at most {SCRATCHPAD_MAX_CHARS} characters in all. Notes for yourself, "
         f"tersely:\n"
-        f"- objective: the goal and how it is checked\n"
-        f"- facts: facts you would otherwise re-discover (paths, commands, values) and decisions and why\n"
-        f"- changes: files you wrote (paths) and what each holds\n"
-        f"- verification: what you ran and what passed or failed\n"
-        f"- dead_ends: approaches that failed and why\n"
-        f"- remaining_plan: your next steps\n"
+        f"{SCRATCHPAD_SECTIONS}"
         f"No logs, code or command output. The pad is kept and shown after every trim; update it only when the "
         f"goal, plan or a key fact changed.</compact-scratchpad-nudge>"
     )
@@ -377,6 +384,30 @@ def scratchpad_available(names, data):
 def scratchpad_block(text):
     """The trim note's labelled block carrying the agent's pad, capped at SCRATCHPAD_MAX_CHARS."""
     return f"{SCRATCHPAD_LABEL}\n<compact-scratchpad>\n{text[:SCRATCHPAD_MAX_CHARS]}\n</compact-scratchpad>"
+
+
+def recap_instruction(sid, names):
+    """The trim-time order to write the whole pad now; the restart shows only the task, the pad and the newest turn."""
+    load = f" (load it first by calling {names['scratchpad_load']})" if names.get("scratchpad_load") else ""
+    return (
+        f"<compact-recap-restart>Write your full scratchpad now, before your next step: your context restarts "
+        f"from it, and the restart shows only the task, the pad and the newest turn. Write all six sections with "
+        f"{names['scratchpad']}(session_id=\"{sid}\", command=\"create\", objective=..., facts=..., changes=..., "
+        f"verification=..., dead_ends=..., remaining_plan=...){load}, as if starting fresh with only the task and "
+        f"the pad in view, at most {SCRATCHPAD_MAX_CHARS} characters in all. Notes for yourself, tersely:\n"
+        f"{SCRATCHPAD_SECTIONS}"
+        f"No logs, code or command output.</compact-recap-restart>"
+    )
+
+
+def recap_restart_text(sid, pad, names=None):
+    """The restart note: where the earlier turns went, and the rendered pad the fresh start sees."""
+    names = names or _LEGACY_NAMES
+    return (
+        f"[smarter-compact: session {sid}] {RESTART_LABEL} "
+        f'{names["search"]}(session_id="{sid}", query=...) finds them.\n'
+        f"<compact-scratchpad>\n{pad[:SCRATCHPAD_MAX_CHARS]}\n</compact-scratchpad>"
+    )
 
 
 def _nudged(adapter, items, at, text):
@@ -770,6 +801,45 @@ def choose_gap(adapter, items, cut, after, first, fits):
         if _pairs_intact(adapter, items, kept_indices(adapter, items, cut, g, first)):
             best = g
     return best
+
+
+def restart_tail(adapter, items):
+    """Index the recap restart keeps from: the newest user message, or an open tool call and its results."""
+    j = len(items) - 1
+    if j < 0 or adapter.is_pinned(items[j]):
+        return None
+    if adapter.is_assistant(items[j]):
+        return j
+    answered = set()
+    k = j
+    while k >= 0 and not adapter.is_pinned(items[k]) and not adapter.is_assistant(items[k]):
+        answered |= {r for r in adapter.result_ids(items[k]) if r}
+        k -= 1
+    top = k
+    while top >= 0 and adapter.is_assistant(items[top]) and not adapter.is_pinned(items[top]):
+        top -= 1
+    calls = set()
+    for x in items[top + 1:k + 1]:
+        calls |= {c for c in adapter.call_ids(x) if c}
+    return top + 1 if calls & answered else j
+
+
+def recap_view(adapter, items, first, tail, note):
+    """The restart view: pinned items, the task carrying the pad note, and every item from `tail` on."""
+    out = []
+    for j, x in enumerate(items):
+        if adapter.is_pinned(x):
+            out.append(x)
+        elif j == first:
+            out.append(adapter.prepend_note(x, note))
+        elif j >= tail:
+            out.append(x)
+    return out
+
+
+def recap_shown(adapter, items, tail):
+    """render's index map for recap_view: every kept item in its un-noted form."""
+    return {j: x for j, x in enumerate(items) if adapter.is_pinned(x) or j >= tail}
 
 
 def render(adapter, items, cut, note, first=None, gap=None, strip=None, prose=False, shown=None, clear=None,
@@ -1420,7 +1490,45 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
             evict_event = {"tokens_before": estimate_prompt_tokens(base_chars + _size(old, before),
                                                                    state.get("usage"), root, ratio),
                            "tokens_after": tokens, "dropped": len(evicted)}
+        # CONTEXT_RECAP_RESTART: the restart stands in for the kept turns until the thread crosses the threshold
+        # again; a due recap restarts on the first request whose pad was rewritten after the instruction.
+        restarted, recap_event = False, None
+        if settings.recap_restart and settings.scratchpad and not evicting:
+            entry = threads.get(root) or {}
+            if entry.get("restart_fp"):
+                at = _locate(items, entry.get("restart_at"), entry["restart_fp"])
+                if at is None:
+                    threads.pop(root, None)
+                    store.save_trim(sid, state)
+                elif first is not None and entry.get("restart_note"):
+                    view = recap_view(adapter, sent, first, at, entry["restart_note"])
+                    shown = recap_shown(adapter, sent, at)
+                    # The restart view is what goes up: estimate it, so the next crossing is measured on real bytes.
+                    tokens = estimate_prompt_tokens(base_chars + _size(old, view), state.get("usage"), root, ratio)
+                    cut, restarted = at, True
+            elif entry.get("recap") is not None:
+                pad = store.peek_scratchpad(sid)
+                tail = restart_tail(adapter, sent) if pad and fingerprint(pad) != entry["recap"] else None
+                if tail is not None and first is not None:
+                    note = recap_restart_text(sid, pad, recall_tool_names(request_tool_names(data)))
+                    view = recap_view(adapter, sent, first, tail, note)
+                    shown = recap_shown(adapter, sent, tail)
+                    after = estimate_prompt_tokens(base_chars + _size(old, view), state.get("usage"), root, ratio)
+                    recap_event = {"tokens_before": tokens, "tokens_after": after, "dropped": len(items) - len(shown)}
+                    threads[root] = {"restart_at": tail, "restart_fp": fingerprint(items[tail]),
+                                     "restart_note": note, "format": adapter.name, "updated": _utc_now()}
+                    while len(threads) > MAX_THREADS:
+                        threads.pop(next(iter(threads)))
+                    store.save_trim(sid, state)
+                    if force:
+                        store.clear_force(sid)
+                    tokens, cut, restarted = after, tail, True
+                else:
+                    # No pad write within one turn of the instruction, or an empty pad: the trim stands.
+                    entry.pop("recap", None)
+                    store.save_trim(sid, state)
         trim_at = settings.trim_at_for(request["model"])
+        crossing = not evicting and tokens >= trim_at
         # CONTEXT_COLD_TRIM: the prompt cache expired since the thread's last request, so a trim to the target costs no
         # extra cache write now, below the threshold too.
         cold = cold_ttl is not None and not force and not evicting and since > cold_ttl \
@@ -1512,10 +1620,19 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
                 pad = store.read_scratchpad(sid) if settings.scratchpad else ""
                 if pad:
                     note = f"{scratchpad_block(pad)}\n{note}"  # first, ahead of the recall instructions
+                # CONTEXT_RECAP_RESTART: the crossing's trim orders the whole pad written now and arms the restart;
+                # the mark holds the pad as sent, so an unchanged pad at the next request means no write happened.
+                recap_due = False
+                rnames = recall_tool_names(request_tool_names(data))
+                if settings.recap_restart and settings.scratchpad and crossing and scratchpad_available(rnames, data):
+                    recap_due = True
+                    note = f"{note}\n{recap_instruction(sid, rnames)}"
                 previous = threads.pop(root, None)
                 carried = {**_evict_state(previous), **_reason_state(previous)}
                 threads[root] = {"cut": new_cut, "cut_fp": fingerprint(items[new_cut]), "note": note,
                                  "format": adapter.name, "updated": _utc_now(), **carried}
+                if recap_due:
+                    threads[root]["recap"] = fingerprint(pad)
                 if new_keep:
                     threads[root]["keep_errors"] = list(new_keep)
                 if new_llo is not None and settings.ledger:
@@ -1551,8 +1668,9 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
             store.save_trim(sid, state)
         nudge = None
         pad_names = recall_tool_names(request_tool_names(data)) if settings.scratchpad else None
-        # No nudge while evicting: its text announces a trim that eviction never makes.
-        if settings.scratchpad and not evicting and not trim and not (threads.get(root) or {}).get("nudge_fp") \
+        # No nudge while evicting: its text announces a trim that eviction never makes; none on a restarted request.
+        if settings.scratchpad and not evicting and not restarted and not trim \
+                and not (threads.get(root) or {}).get("nudge_fp") \
                 and tokens >= trim_at * settings.scratchpad_nudge_at and scratchpad_available(pad_names, data):
             text = scratchpad_nudge(sid, pad_names)
             if _nudged(adapter, base, len(items) - 1, text) is not base:
@@ -1566,10 +1684,10 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
                 sent, shown = dress(base), {}
                 view = render(radapter, sent, cut, note, first, gap, strip, mode, shown, clear, evict, inputs, old)
                 nudge = {"tokens_before": tokens}
-        new = _dedup_new(adapter, items, shown, found, recall) if settings.dedup_results and hasattr(adapter, "result_texts") \
-            else []
+        new = _dedup_new(adapter, items, shown, found, recall) if settings.dedup_results and not restarted \
+            and hasattr(adapter, "result_texts") else []
         lstate, reuse, lnudges = _ledger_new(adapter, items, shown, found, new, recall) if settings.ledger \
-            and hasattr(adapter, "result_texts") else (None, [], [])
+            and not restarted and hasattr(adapter, "result_texts") else (None, [], [])
         if new or reuse:
             # Recorded before the request leaves, so every later request renders the same pointer.
             for d, text in new + reuse:
@@ -1602,6 +1720,8 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
         _store_messages(store, sid, adapter, original, sent, cut, shown, settings)
         if trim:
             _record_event(store, sid, "trim", **trim)
+        if recap_event:
+            _record_event(store, sid, "recap_restart", **recap_event)
         if nudge:
             _record_event(store, sid, "nudge", **nudge)
         if evict_event:
@@ -1610,7 +1730,7 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
             _record_event(store, sid, "strip_batch", **reason_event)
         if log_new:
             _record_event(store, sid, "log_reduce", dropped=len(log_new))
-    request["trimmed"] = TRIM_NEW if trim else TRIM_KEPT if cut is not None else TRIM_NONE
+    request["trimmed"] = TRIM_NEW if trim or recap_event else TRIM_KEPT if cut is not None else TRIM_NONE
 
     # Measured like the estimate, before the standing instruction, so calibration compares like with like.
     _await_usage(data.get("litellm_call_id") or call_id, sid, root,
