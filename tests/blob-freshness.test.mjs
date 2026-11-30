@@ -89,8 +89,11 @@ test("get: every check error returns the result as today and never throws", asyn
   assert.equal((await get(s)).stale, undefined, "a relative path has no baseline to trust");
   s.writeRecord({ path: file, mtime_ms: null, size: null, at: AT });
   assert.equal((await get(s)).stale, undefined, "no stat figures: cannot tell");
-  s.writeRecord({ path: path.join(file, "child.c"), mtime_ms: 1, size: 1, at: AT });
-  assert.equal((await get(s)).stale, undefined, "a stat error that is not ENOENT marks nothing");
+  // A path under a regular file stats as ENOTDIR on POSIX; Windows reports ENOENT for it.
+  if (process.platform !== "win32") {
+    s.writeRecord({ path: path.join(file, "child.c"), mtime_ms: 1, size: 1, at: AT });
+    assert.equal((await get(s)).stale, undefined, "a stat error that is not ENOENT marks nothing");
+  }
   s.writeRecord({ path: file, mtime_ms: 1, size: 1 });
   assert.equal((await get(s)).stale, undefined, "no timestamp to name");
 });
