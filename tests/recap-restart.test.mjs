@@ -1,0 +1,202 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { RESTART_LABEL, recapInstruction, recallToolNames, trimContext, trimSettings } from "../plugin/lib/context-trim.mjs";
+import { rmHome } from "./rm-home.mjs";
+
+// CONTEXT_RECAP_RESTART on the OpenCode path; same cases as proxy/tests/test_recap_restart.py.
+
+const SID = "sess-1";
+const INSTRUCTION_TAG = "<compact-recap-restart>";
+const PAD = "## Objective\nfix the flaky test\n\n## Remaining plan\nrewrite the fixture\n";
+// history(4) estimates over AT; the restart view (task + pad + newest turn) stays under it.
+const AT = "600";
+
+const textMsg = (role, t) => ({ role, content: [{ type: "text", text: t }] });
+const ask = (msgs, t) => [...msgs, textMsg("user", `next ${t}`)];
+const reply = (msgs, t) => [...msgs,
+  { role: "assistant", content: [{ type: "tool-call", id: `x${t}`, name: "bash", input: { command: `ls ${t}` } }] },
+  { role: "tool", content: [{ type: "tool-result", id: `x${t}`, name: "bash", result: { type: "text", value: `res ${t}` } }] }];
+
+function history(turns) {
+  const out = [];
+  for (let t = 0; t < turns; t++) {
+    out.push(textMsg("user", `question ${t} ${"q".repeat(200)}`));
+    out.push({ role: "assistant", content: [{ type: "tool-call", id: `t${t}`, name: "bash", input: { command: `echo ${t}` } }] });
+    out.push({ role: "tool", content: [{ type: "tool-result", id: `t${t}`, name: "bash",
+      result: { type: "text", value: `out ${t} ${"o".repeat(200)}` } }] });
+    out.push(textMsg("assistant", `answer ${t}`));
+  }
+  return out;
+}
+
+function withHome(fn) {
+  return async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "sc-recap-"));
+    try { await fn(home); } finally { rmHome(home); }
+  };
+}
+
+function run(home, messages, env = {}, tools = [{ name: "smart_compact_scratchpad" }]) {
+  const settings = trimSettings({ CONTEXT_TRIM_AT_TOKENS: AT, CONTEXT_TRIM_TO_TOKENS: "200",
+    CONTEXT_TRIM_MIN_GAIN_TOKENS: "0", CONTEXT_COMPRESS_OVER_TOKENS: "0", CONTEXT_STANDING_INSTRUCTION: "0",
+    CONTEXT_PROGRESS_NOTE: "0", CONTEXT_MASK_OBSERVATIONS: "0", CONTEXT_SCRATCHPAD: "1", CONTEXT_RECAP_RESTART: "1",
+    SMARTER_COMPACT_STATE_DIR: home, ...env }, home);
+  return trimContext({ sessionID: SID, messages: structuredClone(messages), tools }, settings);
+}
+
+const ctx = (home) => path.join(home, "context");
+const padFile = (home) => path.join(ctx(home), "scratchpad", `${SID}.md`);
+
+function writePad(home, text) {
+  fs.mkdirSync(path.dirname(padFile(home)), { recursive: true });
+  fs.writeFileSync(padFile(home), text);
+}
+
+function events(home, kind) {
+  const db = new DatabaseSync(path.join(ctx(home), "sessions", `${SID}.db`));
+  try { return db.prepare("SELECT * FROM events WHERE kind = ? ORDER BY id").all(kind); } finally { db.close(); }
+}
+
+function thread(home) {
+  const state = JSON.parse(fs.readFileSync(path.join(ctx(home), "sessions", `${SID}.trim.json`), "utf8"));
+  return Object.values(state.threads)[0];
+}
+
+function toolPairs(view) {
+  const calls = new Set();
+  const results = new Set();
+  for (const m of view) for (const p of m.content ?? []) {
+    if (p?.type === "tool-call") calls.add(p.id);
+    else if (p?.type === "tool-result") results.add(p.id);
+  }
+  return [calls, results];
+}
+
+test("flag off trims plainly", withHome(async (home) => {
+  const msgs = ask(history(4), 0);
+  const view = await run(home, msgs, { CONTEXT_RECAP_RESTART: "0" });
+  const dumped = JSON.stringify(view);
+  assert.ok(!dumped.includes("recap"));
+  assert.ok(dumped.includes("NOT in your context")); // the plain pointer note
+  assert.deepEqual(events(home, "recap_restart"), []);
+  assert.ok(events(home, "trim").length >= 1);
+}));
+
+test("below the threshold sends nothing", withHome(async (home) => {
+  const on = JSON.stringify(await run(home, history(2), { CONTEXT_SCRATCHPAD_NUDGE_AT: "0.99" }));
+  assert.ok(!on.includes(INSTRUCTION_TAG));
+  const off = JSON.stringify(await run(home, history(2), { CONTEXT_RECAP_RESTART: "0", CONTEXT_SCRATCHPAD_NUDGE_AT: "0.99" }));
+  assert.equal(on, off);
+}));
+
+test("the threshold sends the instruction and arms the restart", withHome(async (home) => {
+  const view = await run(home, ask(history(4), 0));
+  const dumped = JSON.stringify(view);
+  assert.ok(dumped.includes(INSTRUCTION_TAG));
+  const noted = view.flatMap((m) => (m.content ?? []).filter((p) => p?.type === "text" && (p.text ?? "").includes(INSTRUCTION_TAG)));
+  assert.equal(noted.length, 1);
+  assert.ok(noted[0].text.includes(recapInstruction(SID, recallToolNames([{ name: "smart_compact_scratchpad" }]))));
+  assert.equal(events(home, "trim").length, 1);
+  assert.deepEqual(events(home, "recap_restart"), []);
+  const t = thread(home);
+  assert.ok("recap" in t);
+  assert.ok("cut_fp" in t);
+}));
+
+test("the next request after the pad write restarts", withHome(async (home) => {
+  const msgs = ask(history(4), 0);
+  await run(home, msgs);
+  writePad(home, PAD);
+  const nxt = reply(msgs, 1);
+  const view = await run(home, nxt);
+  const dumped = JSON.stringify(view);
+  // The task with the pad note, the open call and its result: nothing else from the older turns.
+  assert.equal(view.length, 3);
+  assert.deepEqual(view[0].content.slice(1), msgs[0].content);
+  assert.deepEqual(view[1], nxt.at(-2));
+  assert.deepEqual(view[2], nxt.at(-1));
+  assert.ok(dumped.includes(RESTART_LABEL));
+  assert.ok(dumped.includes("fix the flaky test"));
+  for (const gone of ["question 1", "question 2", "question 3", "next 0", "out 2"]) {
+    assert.ok(!dumped.includes(gone), `${gone} left the restart view`);
+  }
+  const ev = events(home, "recap_restart");
+  assert.equal(ev.length, 1);
+  assert.ok(ev[0].tokens_before > ev[0].tokens_after);
+  assert.ok(ev[0].dropped > 0);
+}));
+
+test("the open tool call keeps its result", withHome(async (home) => {
+  const msgs = ask(history(4), 0);
+  await run(home, msgs);
+  writePad(home, PAD);
+  const [calls, results] = toolPairs(await run(home, reply(msgs, 1)));
+  assert.deepEqual(calls, results);
+  assert.deepEqual([...calls], ["x1"]);
+}));
+
+test("a plain user tail keeps task and tail", withHome(async (home) => {
+  const msgs = ask(history(4), 0);
+  await run(home, msgs);
+  writePad(home, PAD);
+  const nxt = ask(msgs, 1);
+  const view = await run(home, nxt);
+  assert.equal(view.length, 2);
+  assert.deepEqual(view[0].content.slice(1), msgs[0].content);
+  assert.deepEqual(view[1], nxt.at(-1));
+  assert.ok(JSON.stringify(view).includes("fix the flaky test"));
+}));
+
+test("no pad write falls back to the trim", withHome(async (home) => {
+  const msgs = ask(history(4), 0);
+  await run(home, msgs);
+  const nxt = reply(msgs, 1);
+  const dumped = JSON.stringify(await run(home, nxt));
+  assert.deepEqual(events(home, "recap_restart"), []);
+  // The crossing's trim stands: older turns are gone, the newest exchange stays.
+  assert.ok(!dumped.includes("question 1"));
+  assert.ok(dumped.includes("question 0"));
+  assert.ok(dumped.includes("res 1"));
+  assert.ok(!("recap" in thread(home)));
+  // A pad written after the turn does not restart: the mark is cleared.
+  writePad(home, PAD);
+  await run(home, ask(nxt, 2));
+  assert.deepEqual(events(home, "recap_restart"), []);
+}));
+
+test("an empty pad falls back", withHome(async (home) => {
+  const msgs = ask(history(4), 0);
+  await run(home, msgs);
+  writePad(home, "  \n");
+  const dumped = JSON.stringify(await run(home, reply(msgs, 1)));
+  assert.deepEqual(events(home, "recap_restart"), []);
+  assert.ok(!dumped.includes("question 1"));
+  assert.ok(dumped.includes("res 1"));
+}));
+
+test("one restart per crossing", withHome(async (home) => {
+  const msgs = ask(history(4), 0);
+  await run(home, msgs);
+  writePad(home, PAD);
+  const nxt = reply(msgs, 1);
+  const restarted = await run(home, nxt);
+  assert.equal(events(home, "recap_restart").length, 1);
+  // Below the threshold the restart re-renders byte for byte and no second restart fires.
+  const grown = ask(nxt, 2);
+  const again = await run(home, grown);
+  assert.equal(events(home, "recap_restart").length, 1);
+  assert.deepEqual(again.slice(0, restarted.length), restarted);
+  assert.deepEqual(again.at(-1), grown.at(-1));
+  // Crossing again sends a fresh instruction; a new pad write restarts again.
+  const crossed = reply([...grown, textMsg("user", "x".repeat(4000))], 3);
+  assert.ok(JSON.stringify(await run(home, crossed)).includes(INSTRUCTION_TAG));
+  assert.equal(events(home, "recap_restart").length, 1);
+  writePad(home, `${PAD}\nmore\n`);
+  const out = await run(home, ask(crossed, 4));
+  assert.equal(events(home, "recap_restart").length, 2);
+  assert.ok(JSON.stringify(out).includes("more"));
+}));
