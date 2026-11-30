@@ -194,8 +194,11 @@ Usage:
                                                               (- reads it from stdin, keeping it out of shell history)
 
 With no global trim set, the proxy matches model ids against [context_proxy.trim_at] in
-~/.config/smarter-compact/config.toml (built-in: haiku → 95000, else default 125000).
-CONTEXT_TRIM_AT_TOKENS in the environment or proxy.env overrides the table for all models.`;
+~/.config/smarter-compact/config.toml, merged over the built-ins: haiku → 95000; open-weight
+families trim late (qwen, qwen3-coder, devstral, kimi → 220000, glm → 170000, deepseek,
+gpt-oss, llama, mistral, halogen → 125000); else default 125000. Windows and sources:
+docs/configuration.md. CONTEXT_TRIM_AT_TOKENS in the environment or proxy.env overrides the
+table for all models.`;
 
 export function runContextCommand(argv, { home = process.env.HOME, log = console }) {
   const action = argv[0];
@@ -240,7 +243,7 @@ export function runContextCommand(argv, { home = process.env.HOME, log = console
     const keys = Object.keys(families).sort();
     if (keys.length) {
       for (const k of keys) log.log(`  ${k}: ${families[k]}  (config)`);
-    } else log.log("  (no [context_proxy.trim_at] entries in config.toml — built-in haiku=95000, default=125000)");
+    } else log.log("  (no [context_proxy.trim_at] entries in config.toml — built-in haiku=95000, open-weight families later, default=125000)");
     log.log("Restart the proxy or start a new session after changes.");
     return 0;
   }
