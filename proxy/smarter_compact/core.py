@@ -17,6 +17,7 @@ from pathlib import Path
 
 from . import embed as embed_mod
 from . import evict as evict_mod
+from . import freshness as freshness_mod
 from . import ledger as ledger_mod
 from . import sessiondb
 from . import status as status_mod
@@ -495,7 +496,7 @@ def _is_error(is_error, text):
     return bool(is_error) or any(_ERROR_RE.search(line) for line in (text or "").split("\n"))
 
 
-def _log_reduced(adapter, original, items, decisions, settings, store, skip=()):
+def _log_reduced(adapter, original, items, decisions, settings, store, skip=(), record=lambda bid, rid: None):
     """(items with each recorded CONTEXT_LOG_REDUCE_OVER_CHARS decision's result, and each new one's, shown as its
     reduce_log form, then compressed as usual; new decisions). A new decision is a text tool result after the last
     assistant item, over the setting, that reduce_log takes; a recorded one renders whatever the setting now is."""
@@ -518,10 +519,11 @@ def _log_reduced(adapter, original, items, decisions, settings, store, skip=()):
             reduced = reduce_log(text, 1) if text is not None and blob_id(text) == d.get("bid") else None
             if reduced:
                 store.write_blob(reduced[1], text)
+                record(reduced[1], d.get("id"))
                 x = adapter.replaced_result(x, d["id"], reduced[0])
         if x is not original[j]:
             if settings.compress_over_tokens > 0:
-                x = adapter.compress_item(x, settings.compress_over_tokens, store.write_blob, skip)
+                x = adapter.compress_item(x, settings.compress_over_tokens, _compress_sink(adapter, x, store, record), skip)
             out = out or list(items)
             out[j] = x
     return (items if out is None else out), new
@@ -1154,7 +1156,7 @@ def _rows_kept(adapter, shown, sent, item, names):
     return out
 
 
-def _write_masked_blobs(store, adapter, sent, shown):
+def _write_masked_blobs(store, adapter, sent, shown, record=lambda bid, rid: None):
     """Write blobs/<id>.txt for each result the view shows as its mask_placeholder, and each tool-input string it
     shows as its input_placeholder, before the request leaves.
 
@@ -1167,7 +1169,9 @@ def _write_masked_blobs(store, adapter, sent, shown):
         now = adapter.tool_results(x)
         for rid, (_, text) in adapter.tool_results(sent[j]).items():
             if rid in now and now[rid][1] == mask_placeholder(text) and compressed_blob_id(text) is None:
-                store.write_blob(blob_id(text), text)
+                bid = blob_id(text)
+                store.write_blob(bid, text)
+                record(bid, rid)
         if not hasattr(adapter, "call_inputs"):
             continue
         shown_inputs = adapter.call_inputs(x)
@@ -1195,6 +1199,41 @@ def _store_messages(store, sid, adapter, original, items, cut, view, settings):
         _log_error(exc)
 
 
+def _blob_recorder(store, adapter, original, sid):
+    """record(bid, rid): write the freshness sidecar for a blob whose result read exactly one file.
+
+    The call map and the session's cwd load on first use, so requests that store no blobs pay nothing."""
+    state = {}
+
+    def record(bid, rid):
+        if "paths" not in state:
+            state["paths"] = freshness_mod.read_paths(_ledger_steps(adapter, original))
+            try:
+                cwd = store.registration(sid).get("cwd")
+            except LookupError:  # RegistrationNotFound: no cwd to resolve relative paths with
+                cwd = None
+            state["cwd"] = cwd if isinstance(cwd, str) and cwd else None
+        path = state["paths"].get(rid)
+        if path:
+            rec = freshness_mod.source_record(path, state["cwd"])
+            if rec is not None:
+                store.write_blob_source(bid, rec)
+
+    return record
+
+
+def _compress_sink(adapter, item, store, record):
+    """store.write_blob for one item's compression, also naming which result each new blob held."""
+
+    def on_blob(bid, text):
+        store.write_blob(bid, text)
+        rid = next((r for r, t in adapter.result_texts(item).items() if t == text), None)
+        if rid is not None:
+            record(bid, rid)
+
+    return on_blob
+
+
 def _rewrite(data, call_type, settings, route, call_id):
     try:
         adapter = adapter_for(call_type, route)
@@ -1204,24 +1243,26 @@ def _rewrite(data, call_type, settings, route, call_id):
     if not isinstance(original, list) or not original or not all(isinstance(x, dict) for x in original):
         return data
     store = Store(settings.context_dir)
+    sid = resolve_session_id(data, adapter, original)
+    record = _blob_recorder(store, adapter, original, sid)
 
     items = original
     recall = recall_call_ids(adapter, original)
     if settings.compress_over_tokens > 0:
-        items = [adapter.compress_item(x, settings.compress_over_tokens, store.write_blob, recall) for x in original]
+        items = [adapter.compress_item(x, settings.compress_over_tokens,
+                                       _compress_sink(adapter, x, store, record), recall) for x in original]
 
-    sid = resolve_session_id(data, adapter, original)
     if os.environ.get("CONTEXT_DEBUG_SHAPES") == "1":
         _log_shape(sid, call_type, data, original, adapter)
     try:
-        return _rewrite_session(data, adapter, original, items, sid, store, settings, call_id, recall)
+        return _rewrite_session(data, adapter, original, items, sid, store, settings, call_id, recall, record)
     except Exception as exc:
         # The request goes on untrimmed (process_request logs and returns data); the session keeps the record.
         _record_event(store, sid, "fail_open", location=_where(exc), error=type(exc).__name__)
         raise
 
 
-def _rewrite_session(data, adapter, original, items, sid, store, settings, call_id, recall=()):
+def _rewrite_session(data, adapter, original, items, sid, store, settings, call_id, recall=(), record=lambda bid, rid: None):
     # Notes become system-role messages only on a route the client already sends mid-conversation ones to.
     adapter.note_role = adapter.mid_system_role(original)
     roots = [x for x in items if not adapter.is_pinned(x)]
@@ -1258,7 +1299,7 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
         if settings.log_reduce_over_chars > 0:
             # CONTEXT_LOG_REDUCE_OVER_CHARS: decided on a result's first request, recorded, rendered on every later one.
             logs = state.get("logs") if isinstance(state.get("logs"), list) else []
-            items, log_new = _log_reduced(adapter, original, items, logs, settings, store, recall)
+            items, log_new = _log_reduced(adapter, original, items, logs, settings, store, recall, record)
             if log_new:
                 state["logs"] = (logs + log_new)[-LOG_MAX:]
                 store.save_trim(sid, state)
@@ -1534,6 +1575,7 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
             for d, text in new + reuse:
                 if compressed_blob_id(text) is None:
                     store.write_blob(d["bid"], text)
+                    record(d["bid"], d.get("id"))
             state["dedup"] = (raw + [d for d, _ in new + reuse])[-DEDUP_MAX:]
             store.save_trim(sid, state)
             if settings.ledger:
@@ -1556,7 +1598,7 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
             lfound = {**lfound, entry["at"]: [entry]}
             sent, shown = dress(base), {}
             view = render(radapter, sent, cut, note, first, gap, strip, mode, shown, clear, evict, inputs, old)
-        _write_masked_blobs(store, adapter, sent, shown)
+        _write_masked_blobs(store, adapter, sent, shown, record)
         _store_messages(store, sid, adapter, original, sent, cut, shown, settings)
         if trim:
             _record_event(store, sid, "trim", **trim)

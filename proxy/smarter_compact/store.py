@@ -6,6 +6,8 @@ import re
 import threading
 from pathlib import Path
 
+from . import freshness
+
 DIR_MODE = 0o700
 FILE_MODE = 0o600
 TRIM_STATE_VERSION = 1
@@ -147,3 +149,14 @@ class Store:
             return
         _ensure_dir(self.blobs)
         _write_atomic(path, text.encode("utf-8"))
+
+    def write_blob_source(self, bid, record):
+        """Freshness sidecar blobs/<id>.json for smart_compact_get; first writer wins, never raises."""
+        path = self.blobs / f"{bid}{freshness.SOURCE_SUFFIX}"
+        if path.exists():
+            return
+        try:
+            _ensure_dir(self.blobs)
+            _write_atomic(path, freshness.encode(record))
+        except OSError:
+            pass
