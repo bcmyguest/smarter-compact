@@ -11,6 +11,7 @@ import { ensureProductEnv, PRODUCT, PRODUCT_NAME, ROOT_ENV, resolveProxyPort, st
 import { contextRoot, writeForceFlag } from "../lib/context-store.mjs";
 import { AGENTS, configureAgent, detectInstalledAgents } from "../lib/enable.mjs";
 import { installCursorPlugin } from "../lib/install-cursor.mjs";
+import { HOOK_TIER_AGENTS, installPadHooks, uninstallPadHooks } from "../lib/install-hooks.mjs";
 import { addPluginMarketplace, PLUGIN_AGENTS } from "../lib/plugins-cli.mjs";
 import { runContextCommand } from "../lib/context-config.mjs";
 import { ensureContextProxyRunning, litellmEnv, packageRoot, probeContextProxy, restartContextProxy } from "../lib/proxy-daemon.mjs";
@@ -46,6 +47,7 @@ ${PRODUCT} compact --session <id>
 ${PRODUCT} enable [-g] [-q] [<claude|codex|opencode>]
 ${PRODUCT} disable [-g] [-q] [<claude|codex|opencode>]
 ${PRODUCT} install cursor [--copy]
+${PRODUCT} hooks install|uninstall [${HOOK_TIER_AGENTS.join("|")}]
 ${PRODUCT} path
 ${PRODUCT} plugins add <claude|codex|copilot>
 ${PRODUCT} context list|set|unset
@@ -232,6 +234,27 @@ function install(argv) {
   console.log("Reload Cursor and enable the smarter-compact local plugin.");
 }
 
+function hooks(argv) {
+  const sub = argv[0];
+  const named = argv.slice(1).filter((a) => !a.startsWith("-"));
+  if (!["install", "uninstall"].includes(sub) || named.some((a) => !HOOK_TIER_AGENTS.includes(a))) {
+    console.error(usage());
+    process.exit(2);
+  }
+  const targets = named.length ? named : HOOK_TIER_AGENTS;
+  const home = os.homedir();
+  let failed = 0;
+  for (const agent of targets) {
+    const r = sub === "install"
+      ? installPadHooks(agent, { home, importMetaUrl: import.meta.url })
+      : uninstallPadHooks(agent, { home });
+    if (!r.ok) failed++;
+    if (r.ok) console.log(r.message);
+    else console.error(`${PRODUCT}: ${r.message}`);
+  }
+  if (failed === targets.length) process.exit(1);
+}
+
 async function proxyRestart() {
   const port = resolveProxyPort(os.homedir(), process.env);
   console.error(`${PRODUCT}: restarting the proxy on 127.0.0.1:${port}`);
@@ -269,6 +292,7 @@ else if (cmd === "compact") compact(rest);
 else if (cmd === "enable") enable(rest, true).catch((err) => { console.error(err?.message || err); process.exit(1); });
 else if (cmd === "disable") enable(rest, false).catch((err) => { console.error(err?.message || err); process.exit(1); });
 else if (cmd === "install") install(rest);
+else if (cmd === "hooks") hooks(rest);
 else if (cmd === "path") printPath();
 else if (cmd === "plugins") plugins(rest);
 else if (cmd === "context") process.exit(runContextCommand(rest, { home: os.homedir() }));
