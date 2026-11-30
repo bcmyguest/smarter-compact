@@ -32,6 +32,7 @@ Smart compaction needs something that **sees and rewrites the model request** be
 | --- | --- | --- |
 | **Full trim (proxy)** | Claude Code, Codex, OpenCode 1 | `smarter-compact enable` points the CLI at the loopback LiteLLM proxy; every turn is stored and older turns drop off the wire at the token threshold. |
 | **Full trim (in-process)** | OpenCode 2, Pi | JS port of the trim core in the agent's **`context` hook**; includes prose strip, observation masking and the progress note ([OpenCode plugin](docs/opencode.md), [Pi extension](https://pi.dev/docs/latest/extensions#context) in this package). No proxy URL. |
+| **Pad across compaction (hooks only)** | Claude Code, Codex | No proxy. The agent's own compaction stays; a hook puts the [scratchpad](docs/scratchpad.md) back after it, and Claude Code's summarizer is told to keep it. Search stays on MCP. [Hook-only tier](#hook-only-tier). |
 
 Cursor and Copilot CLI get hooks and MCP search tools only, with no automatic trim. See [Optional: Cursor and Copilot](#optional-cursor-and-copilot).
 
@@ -138,6 +139,22 @@ smarter-compact enable opencode                   # OpenCode 1 only
 
 </details>
 
+## Hook-only tier
+
+No proxy: no LiteLLM, no Docker, and Claude Code [Remote Control](https://code.claude.com/docs/en/remote-control) keeps working. The agent's **own compaction stays**; smarter-compact keeps the [scratchpad](docs/scratchpad.md) alive across it, and search stays on MCP.
+
+```sh
+smarter-compact plugins add claude    # MCP search tools and session hooks
+smarter-compact hooks install claude  # the pad survives Claude Code's own compaction
+```
+
+`hooks install` writes into `~/.claude/settings.json` (Claude Code) or `~/.codex/hooks.json` (Codex); `smarter-compact hooks uninstall [claude|codex]` removes exactly those entries. Nothing is written unless you run the command, and `smarter-compact enable` is not needed for this tier.
+
+- `SessionStart` with matcher `compact` returns the session's rendered scratchpad as `additionalContext`, so the pad reaches the model after every compaction.
+- On Claude Code, `PreCompact` prints the pad as instructions to the compaction summarizer, so the summary keeps its facts. Codex's `PreCompact` ignores hook stdout ([Codex hooks](https://learn.chatgpt.com/docs/hooks.md)), so on Codex the pad comes back after the compaction but the summary itself may drop its facts.
+
+Against the proxy tier this loses the trim itself, tool-result compression, the recall pointers and the scratchpad nudge: older turns stay in the context until the agent compacts, and nothing nudges the agent to write its pad. In Codex, trust the hooks (`/hooks`) before starting a session.
+
 ## Upgrade
 
 Claude Code, Codex and OpenCode 1 send requests through the background proxy, which keeps running the version that started it. OpenCode 2 and Pi trim in-process and pick up the new version on their next start.
@@ -165,6 +182,7 @@ After `npm install -g smarter-compact`, the command on your PATH is **`smarter-c
 | `smarter-compact path` | Print the installed package root (for custom scripts) |
 | `smarter-compact enable -g` | Detect Claude/Codex/OpenCode and point each at the proxy |
 | `smarter-compact install cursor` | Optional: MCP + hooks for Cursor Agent (no automatic trim) |
+| `smarter-compact hooks install\|uninstall [claude\|codex]` | Hook-only tier: the scratchpad survives the agent's own compaction, no proxy ([Hook-only tier](#hook-only-tier)) |
 | `smarter-compact enable <claude\|codex\|opencode>` | Point one agent at the proxy |
 | `smarter-compact disable <claude\|codex\|opencode>` | Remove that pointing and restore the backup |
 | `smarter-compact proxy` | Run the native LiteLLM in the foreground (debugging; normally the proxy runs as a Docker container or a detached process) |
