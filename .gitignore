@@ -19,4 +19,6 @@ bench/swebench/proxyenv/
 bench/termbench/.venv/
 bench/termbench/results/
 bench/termbench/tb/
+bench/compactbench/results/
+bench/compactbench/work/
 bench/swebench/.playwright-mcp/

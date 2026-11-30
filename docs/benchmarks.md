@@ -88,6 +88,43 @@ On Sonnet 5 at log L6400 (two paired seeds), smart compaction scored 0.0625 high
 
 # Compact-Bench (real coding sessions)
 
-[Compact-Bench](https://github.com/cai-jianfeng/compact-bench) Task Preservation track resumes real SWE-bench repair sessions after compaction. Results for Smarter Compact vs full history and native summaries are **pending** (harness adapter lives in the OpenMem repo).
+[Compact-Bench](https://github.com/cai-jianfeng/compact-bench) Task Preservation track resumes real SWE-bench repair sessions after compaction. The adapter is [bench/compactbench](../bench/compactbench/README.md); the pre-registered [plan](compact-bench-plan.md) fixes the arms (full history, native summary, six-section recap, smart trim forced to 4K tokens), the hypotheses and the statistics before any result.
+
+## Results (2026-11-30, Halogen `halogen-qwen3.8-flash-next`, no spend)
+
+29 of 33 instances scored. 4 were dropped after repeated endpoint or environment errors, by the plan's exclusion rule: `pydata__xarray-3677`, `pydata__xarray-4629`, `pytest-dev__pytest-6197` and `pytest-dev__pytest-7324`. The xarray errors include `ModuleNotFoundError: pkg_resources` in the instance venv. `full` passes 16 of 29. Scored with `bench/compactbench/score_cb.py`.
+
+| Arm | Pass, round 1 | Preserved | Damaged | Stable damage | Rescued | Unsolved | Diff vs full | 95% CI |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| native | 14/29 | 11 | 5 | 4 | 3 | 10 | −0.069 | [−0.241, +0.103] |
+| recap6 | 13/29 | 12 | 4 | 4 | 1 | 12 | −0.103 | [−0.241, +0.034] |
+| trim4k | 14/29 | 13 | 3 | 3 | 1 | 12 | −0.069 | [−0.207, +0.069] |
+
+McNemar `recap6` vs `native`: 3 recap6-only passes and 4 native-only, exact p = 1.000.
+
+Every interval includes 0, so no arm differs measurably from `full` on 29 instances.
+
+| Hypothesis | Rule | Result |
+| --- | --- | --- |
+| H1: recap6 preserves more than native | Disproved if preserved ≤ native's | Not disproved by the rule (12 vs 11), but McNemar p = 1.000: no difference |
+| H2: recap6 preserves ≥ full − 2 | Disproved if 3 or more fewer than full | **Disproved**: 12 preserved, 4 fewer than full's 16 |
+| H3: trim4k damages repairs | Confirmed at ≥ 3 stable damage | **Confirmed** at the threshold (3), though native and recap6 each stably damaged 4 |
+
+Per-episode medians over every logged round:
+
+| Arm | Episodes | Start context (tokens) | Tokens in | Tokens out | Wall (s) |
+| --- | --- | --- | --- | --- | --- |
+| full | 29 | 7,443 | 88,515 | 3,575 | 58.7 |
+| native | 45 | 3,625 | 58,513 | 4,102 | 57.5 |
+| recap6 | 39 | 3,467 | 54,465 | 3,717 | 61.5 |
+| trim4k | 37 | 3,593 | 51,918 | 3,050 | 45.1 |
+
+The start context is `start_tokens_measured`. The arms have different episode counts because the verification rounds rerun only the instances whose round 1 differs from `full`.
+
+Decision for the plan's two questions:
+- `CONTEXT_RECAP_RESTART` stays opt-in: recap6 beat neither native nor the full − 2 bar.
+- A 4K trim budget damages repairs by the pre-registered rule, so the trim keeps its model-aware thresholds and no 4K budget is adopted.
+
+Per the null-result policy, this run is not repeated until the measured code changes. The raw episodes (`bench/compactbench/results/episodes.jsonl`) stay out of git, because `results/` is ignored.
 
 How trimming works: [How it works](context-management.md).
