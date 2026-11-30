@@ -63,7 +63,7 @@ Your scratchpad, kept across trims (possibly stale; update it if the goal, plan 
 [smarter-compact: session ...] ...
 ```
 
-The pad file stays in place, so a later trim shows it again even if the agent never rewrites it. Each trim also saves a copy as `<sid>.<n>.md` (`n` the next free integer), which keeps a record of what each trim carried. An empty or missing pad adds no block. The trim's `events` row records `scratchpad_chars`, the characters of pad the note carried (`NULL` with the flag off; [events](context-store.md#events)).
+The pad file stays in place, so a later trim shows it again even if the agent never rewrites it. Each trim also saves a copy as `<sid>.<n>.md` (`n` the next free integer), which keeps a record of what each trim carried. An empty or missing pad adds no block. The trim's `events` row records `scratchpad_chars`, the characters of pad the note carried (`NULL` with the flag off; [events](context-store.md#events)). Without the proxy, the [hook-only tier](agents.md#hook-only-tier) returns the pad to the model after the agent's own compaction.
 
 ## Observed use
 
