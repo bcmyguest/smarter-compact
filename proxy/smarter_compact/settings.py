@@ -10,13 +10,42 @@ from .store import ASCII_WHITESPACE
 from .tokens import DEFAULT_CHARS_PER_TOKEN
 
 DEFAULT_TRIM_AT_TOKENS = 125000
-# Trim thresholds by model family (a substring of the lowercased model id), used while CONTEXT_TRIM_AT_TOKENS is
-# unset. Haiku's prompts over 100k tokens bill at a higher tier, so its sessions trim below it.
-MODEL_TRIM_AT_TOKENS = (("haiku", 95000),)
+# Trim thresholds by model family (a substring of the lowercased model id, first match wins), used while
+# CONTEXT_TRIM_AT_TOKENS is unset. Haiku's prompts over 100k tokens bill at a higher tier, so its sessions trim
+# below it. Open-weight families collapse under tight budgets (docs/roadmap.md source 1), so they trim at about
+# 85% of their usual context window, never below the default; windows and sources: docs/configuration.md.
+# Specific names precede the general names they contain (qwen3-coder before qwen, devstral before mistral), and
+# halogen precedes them all: its ids may name another family while its window is unverified.
+MODEL_TRIM_AT_TOKENS = (
+    ("haiku", 95000),
+    ("halogen", 125000),
+    ("qwen3-coder", 220000),
+    ("qwen", 220000),
+    ("devstral", 220000),
+    ("mistral", 125000),
+    ("deepseek", 125000),
+    ("glm", 170000),
+    ("kimi", 220000),
+    ("gpt-oss", 125000),
+    ("llama", 125000),
+)
 # A trim keeps older in-turn exchanges while the request stays under this many tokens, by model family like the
-# threshold, used while CONTEXT_TRIM_TO_TOKENS is unset.
+# threshold, used while CONTEXT_TRIM_TO_TOKENS is unset. Open-weight families keep 60% of their threshold, above
+# the default's 53%, because models without compaction training recover worse from a thin kept context.
 DEFAULT_TRIM_TO_TOKENS = 66000
-MODEL_TRIM_TO_TOKENS = (("haiku", 50000),)
+MODEL_TRIM_TO_TOKENS = (
+    ("haiku", 50000),
+    ("halogen", 75000),
+    ("qwen3-coder", 132000),
+    ("qwen", 132000),
+    ("devstral", 132000),
+    ("mistral", 75000),
+    ("deepseek", 75000),
+    ("glm", 102000),
+    ("kimi", 132000),
+    ("gpt-oss", 75000),
+    ("llama", 75000),
+)
 DEFAULT_SCRATCHPAD_NUDGE_AT = 0.75
 # A cleared tool call's input strings over this many characters become placeholders (docs/clearing.md).
 DEFAULT_CLEAR_INPUTS_OVER_CHARS = 2000

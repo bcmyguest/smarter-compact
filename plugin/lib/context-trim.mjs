@@ -28,7 +28,22 @@ export const DEFAULT_TRIM_AT_TOKENS = 125000;
  * Trim thresholds by model family (a substring of the lowercased model id), used while CONTEXT_TRIM_AT_TOKENS is
  * unset; same table as MODEL_TRIM_AT_TOKENS in proxy/smarter_compact/settings.py.
  */
-export const MODEL_TRIM_AT_TOKENS = [["haiku", 95000]];
+// Open-weight families trim at about 85% of their usual window, never below the default; sources in docs/configuration.md.
+// Specific names precede the general names they contain (qwen3-coder before qwen, devstral before mistral); halogen
+// precedes them all: its ids may name another family while its window is unverified.
+export const MODEL_TRIM_AT_TOKENS = [
+  ["haiku", 95000],
+  ["halogen", 125000],
+  ["qwen3-coder", 220000],
+  ["qwen", 220000],
+  ["devstral", 220000],
+  ["mistral", 125000],
+  ["deepseek", 125000],
+  ["glm", 170000],
+  ["kimi", 220000],
+  ["gpt-oss", 125000],
+  ["llama", 125000],
+];
 
 function parseTrimOverrides(env) {
   const raw = String(env.CONTEXT_TRIM_AT_OVERRIDES ?? "").trim();
@@ -61,7 +76,20 @@ function mergedTrimFamilies(overrideFamilies) {
  * threshold, used while CONTEXT_TRIM_TO_TOKENS is unset; same as the proxy.
  */
 export const DEFAULT_TRIM_TO_TOKENS = 66000;
-export const MODEL_TRIM_TO_TOKENS = [["haiku", 50000]];
+// Open-weight families keep 60% of their threshold, above the default's 53%; same order as the threshold table.
+export const MODEL_TRIM_TO_TOKENS = [
+  ["haiku", 50000],
+  ["halogen", 75000],
+  ["qwen3-coder", 132000],
+  ["qwen", 132000],
+  ["devstral", 132000],
+  ["mistral", 75000],
+  ["deepseek", 75000],
+  ["glm", 102000],
+  ["kimi", 132000],
+  ["gpt-oss", 75000],
+  ["llama", 75000],
+];
 export const DEFAULT_COMPRESS_OVER_TOKENS = 4000;
 /** Characters per prompt token before a session has reported usage (proxy/smarter_compact/tokens.py). */
 export const DEFAULT_CHARS_PER_TOKEN = 2.5;
