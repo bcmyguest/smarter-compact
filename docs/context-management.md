@@ -28,9 +28,21 @@ Each request goes through these steps ([context proxy](context-proxy.md) has imp
 | [Tool-result clearing and masking](clearing.md) (on by default) | Part of each trim | Every tool result but the 10 newest, and the results in the kept turns before the latest run, become a short placeholder; the calls stay, and each result stays in the store |
 | [Lifecycle eviction](eviction.md) (off by default; `CONTEXT_EVICTION=1`, proxy) | Every 3 assistant steps, instead of the trim | Old tool results the rules mark unneeded (a file read or written again later, a command re-run, a result nothing later refers to) become the same placeholder; the threshold trim does not run, the agent's own compaction stays the overflow guard |
 | [Scratchpad](scratchpad.md) (on by default; `CONTEXT_SCRATCHPAD=0` turns it off) | The prompt passes `CONTEXT_SCRATCHPAD_NUDGE_AT` of the threshold, then the next trim | One nudge, attached to the newest user or tool message ([note placement](context-store.md#note-placement)), asks the agent to create the pad once (objective, facts, changes, verification, dead ends, remaining plan) with `smart_compact_scratchpad` and to update it only on a big change; every trim note opens with the current pad (≤2,500 chars) in a `<compact-scratchpad>` block labelled possibly stale, and snapshots it |
+| [Recap restart](#recap-restart) (off by default; `CONTEXT_RECAP_RESTART=1`) | The request reaches `trim_at_tokens`, instead of the trim keeping older turns | The trim note adds one instruction: write the whole six-section scratchpad now; the next request after that write becomes system prompt + task + rendered pad + newest turn only, and one `recap_restart` event records the tokens before and after |
 | Standing instruction | Every request | A constant system-prompt note tells the agent to call `smart_compact_search` before relying on content it cannot see |
 
 The cut is **sticky**: later requests with the same history get the same rewrite byte for byte, so the prompt cache keeps hitting. A trim invalidates the cache once.
+
+## Recap restart
+
+Recap restart (`CONTEXT_RECAP_RESTART=1`, off by default) replaces what a threshold trim keeps: instead of holding the older turns, the session restarts from the agent's own recap, after NVIDIA's "You don't need long context" ([roadmap source 1](roadmap.md#sources)), which keeps short contexts through frequent compaction at little accuracy loss. The proxy makes no model call and summarizes nothing: the agent writes the recap.
+
+- **At the threshold:** the request goes up trimmed as usual, and the trim note adds one instruction — write the whole [scratchpad](scratchpad.md) now, all six sections, as if starting fresh with only the task and the pad in view. The session records that a recap is due.
+- **The next request after the pad is written:** the request becomes the system prompt, the first user message (the task), the rendered pad, and whatever the protocol needs to stay valid — the newest user message, or the open tool call and its result. Nothing else from older turns. One `recap_restart` event records the tokens before and after.
+- **Fallback:** if the agent does not rewrite the pad within one turn of the instruction, or the pad is empty, the due mark clears and the normal trim stands. A request never loses the task.
+- **Once per crossing:** after a restart the session trims or restarts again only when it crosses the threshold again; the restart uses the trim's per-family threshold.
+
+Needs `CONTEXT_SCRATCHPAD` on (the default). The OpenCode 2 in-process trim mirrors all of it.
 
 ## Benchmarks
 
