@@ -195,6 +195,7 @@ CONTEXT_PROXY_PORT=4200
 # Per-model thresholds (config.toml — preferred):
 #   smarter-compact context set haiku=95000
 #   smarter-compact context set default=125000
+# Built-in families (open-weight models trim late): docs/configuration.md#built-in-model-families
 # Global override for every model:
 #   smarter-compact context set trim=120000
 # Or uncomment:
