@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# python3.9 front end for the harness: `-m venv [--copies] DIR` becomes a seeded uv venv, since uv's 3.9 lacks ensurepip.
+if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
+  exec uv venv -q --seed -p 3.9 "${@: -1}"
+fi
+exec python3.9 "$@"
