@@ -122,6 +122,15 @@ const SCRATCHPAD_TOOL = "smart_compact_scratchpad";
 // Heads the pad in every trim note; same as SCRATCHPAD_LABEL in proxy core.py.
 export const SCRATCHPAD_LABEL = "Your scratchpad, kept across trims (possibly stale; update it if the goal, plan or a key fact changed):";
 const SCRATCHPAD_TOOL_RE = /(?:^|[^a-z0-9])smart_compact_scratchpad$/;
+/** The six section lines the nudge and the recap instruction both list; proxy SCRATCHPAD_SECTIONS. */
+export const SCRATCHPAD_SECTIONS = "- objective: the goal and how it is checked\n"
+  + "- facts: facts you would otherwise re-discover (paths, commands, values) and decisions and why\n"
+  + "- changes: files you wrote (paths) and what each holds\n"
+  + "- verification: what you ran and what passed or failed\n"
+  + "- dead_ends: approaches that failed and why\n"
+  + "- remaining_plan: your next steps\n";
+/** Heads the recap restart note; the pad is the whole recap of what left the context; proxy RESTART_LABEL. */
+export const RESTART_LABEL = "Your context restarted from your scratchpad: the task, this pad and the newest turn are all that is in view. Earlier turns are stored, not summarized:";
 // The recall tools under any namespace separator; same as _RECALL_TOOL_RE in proxy core.py.
 const RECALL_TOOL_RE = /(?:^|[^a-z0-9])(?:smart_compact_search|smart_compact_sql|smart_compact_get|context_status)$/;
 // Start of the message in which Claude Code names the MCP tools it defers; same as DEFERRED_TOOLS_HEAD in proxy core.py.
@@ -226,7 +235,7 @@ const SHORT_TTL_SECONDS = 300;
 const LAST_REQUEST_KEY = "last_request";
 // Thread keys of CONTEXT_STRIP_REASONING_EVERY, and keys a thread entry holds without a cut (core.py).
 const REASON_KEYS = ["reason", "reason_fp", "reason_batch"];
-const SIDE_KEYS = ["nudge_fp", "reason_batch"];
+const SIDE_KEYS = ["nudge_fp", "reason_batch", "restart_fp"];
 // CONTEXT_KEEP_ERRORS keeps an error result whole only up to this many characters; same as core.KEEP_ERRORS_MAX_CHARS.
 export const KEEP_ERRORS_MAX_CHARS = 2000;
 // A tool result reporting a failure (CONTEXT_KEEP_ERRORS; no ledger observation); same as core._ERROR_RE, per line.
@@ -306,6 +315,8 @@ export function trimSettings(env = process.env, home = env.HOME) {
     // Agent scratchpad: one nudge near the threshold, the pad in every trim note (CONTEXT_SCRATCHPAD, default on).
     scratchpad: flag("CONTEXT_SCRATCHPAD"),
     scratchpadNudgeAt: fraction("CONTEXT_SCRATCHPAD_NUDGE_AT", DEFAULT_SCRATCHPAD_NUDGE_AT),
+    // Recap restart: at the threshold write the whole pad, then restart to task + pad + newest turn (CONTEXT_RECAP_RESTART=1).
+    recapRestart: flag("CONTEXT_RECAP_RESTART", "0"),
     // Each trim first clears every tool result but the newest N, keeping all turns and calls; 0 is off.
     clearKeepResults: Math.max(int("CONTEXT_CLEAR_KEEP_RESULTS", 10), 0),
     // Wherever a tool result is cleared or masked, its call's input strings over N chars become placeholders; 0 is off.
@@ -1387,12 +1398,7 @@ export function scratchpadNudge(sid, names) {
     + `Write them with ${names.scratchpad}(session_id="${sid}", command="update", objective=..., facts=..., `
     + "changes=..., verification=..., dead_ends=..., remaining_plan=...)" + load + ": each field is optional and an "
     + `omitted one keeps its value, at most ${SCRATCHPAD_MAX_CHARS} characters in all. Notes for yourself, tersely:\n`
-    + "- objective: the goal and how it is checked\n"
-    + "- facts: facts you would otherwise re-discover (paths, commands, values) and decisions and why\n"
-    + "- changes: files you wrote (paths) and what each holds\n"
-    + "- verification: what you ran and what passed or failed\n"
-    + "- dead_ends: approaches that failed and why\n"
-    + "- remaining_plan: your next steps\n"
+    + SCRATCHPAD_SECTIONS
     + "No logs, code or command output. The pad is kept and shown after every trim; update it only when the "
     + "goal, plan or a key fact changed.</compact-scratchpad-nudge>";
 }
@@ -1411,6 +1417,24 @@ export function scratchpadAvailable(names, messages) {
 /** The trim note's labelled block carrying the agent's pad, capped at SCRATCHPAD_MAX_CHARS; proxy scratchpad_block. */
 export function scratchpadBlock(text) {
   return `${SCRATCHPAD_LABEL}\n<compact-scratchpad>\n${text.slice(0, SCRATCHPAD_MAX_CHARS)}\n</compact-scratchpad>`;
+}
+
+/** The trim-time order to write the whole pad now; the restart shows only the task, the pad and the newest turn. Proxy recap_instruction. */
+export function recapInstruction(sid, names) {
+  const load = names.scratchpadLoad ? ` (load it first by calling ${names.scratchpadLoad})` : "";
+  return "<compact-recap-restart>Write your full scratchpad now, before your next step: your context restarts "
+    + "from it, and the restart shows only the task, the pad and the newest turn. Write all six sections with "
+    + `${names.scratchpad}(session_id="${sid}", command="create", objective=..., facts=..., changes=..., `
+    + "verification=..., dead_ends=..., remaining_plan=...)" + load + ", as if starting fresh with only the task and "
+    + `the pad in view, at most ${SCRATCHPAD_MAX_CHARS} characters in all. Notes for yourself, tersely:\n`
+    + SCRATCHPAD_SECTIONS
+    + "No logs, code or command output.</compact-recap-restart>";
+}
+
+/** The restart note: where the earlier turns went, and the rendered pad the fresh start sees; proxy recap_restart_text. */
+export function recapRestartText(sid, pad, names = LEGACY_RECALL_NAMES) {
+  return `[smarter-compact: session ${sid}] ${RESTART_LABEL} ${names.search}(session_id="${sid}", query=...) finds them.\n`
+    + `<compact-scratchpad>\n${pad.slice(0, SCRATCHPAD_MAX_CHARS)}\n</compact-scratchpad>`;
 }
 
 /** The message with note appended: a text part on a user message, after a tool message's last text result; else null. */
@@ -1433,6 +1457,42 @@ function nudged(items, at, text) {
   if (at === null || !text) return items;
   const item = appendedNote(items[at], text);
   return item === null ? items : [...items.slice(0, at), item, ...items.slice(at + 1)];
+}
+
+/** Index the recap restart keeps from: the newest user message, or an open tool call and its results; proxy restart_tail. */
+export function restartTail(items) {
+  let j = items.length - 1;
+  if (j < 0 || isPinned(items[j])) return null;
+  if (items[j]?.role === "assistant") return j;
+  const answered = new Set();
+  let k = j;
+  while (k >= 0 && !isPinned(items[k]) && items[k]?.role !== "assistant") {
+    for (const id of resultIds(items[k])) answered.add(id);
+    k -= 1;
+  }
+  let top = k;
+  while (top >= 0 && items[top]?.role === "assistant" && !isPinned(items[top])) top -= 1;
+  const calls = new Set();
+  for (const x of items.slice(top + 1, k + 1)) for (const id of callIds(x)) calls.add(id);
+  return [...calls].some((id) => answered.has(id)) ? top + 1 : j;
+}
+
+/** The restart view: pinned messages, the task carrying the pad note, and every message from `tail` on; proxy recap_view. */
+export function recapView(items, first, tail, note) {
+  const out = [];
+  items.forEach((x, j) => {
+    if (isPinned(x)) out.push(x);
+    else if (j === first) out.push(prependNote(x, note));
+    else if (j >= tail) out.push(x);
+  });
+  return out;
+}
+
+/** render's index map for recapView: every kept message in its un-noted form; proxy recap_shown. */
+export function recapShown(items, tail) {
+  const shown = new Map();
+  items.forEach((x, j) => { if (isPinned(x) || j >= tail) shown.set(j, x); });
+  return shown;
 }
 
 // CONTEXT_PROGRESS_NOTE: the note's mechanical progress section, built from the trimmed tool calls (proxy core.py).
@@ -1672,6 +1732,13 @@ export class Store {
     while (fs.existsSync(path.join(dir, `${sid}.${n}.md`))) n += 1;
     try { fs.writeFileSync(path.join(dir, `${sid}.${n}.md`), text); } catch { /* injected anyway */ }
     return text;
+  }
+
+  /** The pad's text without archiving a copy; "" when missing or blank. */
+  peekScratchpad(sid) {
+    let text;
+    try { text = fs.readFileSync(path.join(this.root, "scratchpad", `${sid}.md`), "utf8"); } catch { return ""; }
+    return text.trim() ? text : "";
   }
 
   writeBlob(id, text) {
@@ -1956,7 +2023,48 @@ async function trimSession(request, settings, deps, { original, sid, store, item
         store.saveTrim(sid, state);
       }
     }
+    // CONTEXT_RECAP_RESTART: the restart stands in for the kept turns until the thread crosses the threshold
+    // again; a due recap restarts on the first request whose pad was rewritten after the instruction.
+    let restarted = false;
+    let recapEvent = null;
+    if (settings.recapRestart && settings.scratchpad) {
+      const entry = threads.get(root) ?? {};
+      if (entry.restart_fp) {
+        const at = locate(items, entry.restart_at, entry.restart_fp);
+        if (at === null) {
+          threads.delete(root);
+          store.saveTrim(sid, state);
+        } else if (first !== null && entry.restart_note) {
+          rendered = recapView(sent, first, at, entry.restart_note);
+          shown = recapShown(sent, at);
+          // The restart view is what goes up: estimate it, so the next crossing is measured on real bytes.
+          tokens = estimatePromptTokens(baseChars + sizeChars(old, rendered), state.usage, root, ratio);
+          [cut, restarted] = [at, true];
+        }
+      } else if (entry.recap != null) {
+        const pad = store.peekScratchpad(sid);
+        const tail = pad && fingerprint(pad) !== entry.recap ? restartTail(sent) : null;
+        if (tail !== null && first !== null) {
+          const note = recapRestartText(sid, pad, toolNames);
+          const view = recapView(sent, first, tail, note);
+          const nextShown = recapShown(sent, tail);
+          const after = estimatePromptTokens(baseChars + sizeChars(old, view), state.usage, root, ratio);
+          recapEvent = { tokens_before: tokens, tokens_after: after, dropped: items.length - nextShown.size };
+          threads.set(root, { restart_at: tail, restart_fp: fingerprint(items[tail]), restart_note: note,
+            format: FORMAT, updated: utcNow(deps.now?.()) });
+          while (threads.size > MAX_THREADS) threads.delete(threads.keys().next().value);
+          store.saveTrim(sid, state);
+          if (force) store.clearForce(sid);
+          [rendered, shown, tokens, cut, restarted] = [view, nextShown, after, tail, true];
+        } else {
+          // No pad write within one turn of the instruction, or an empty pad: the trim stands.
+          delete entry.recap;
+          store.saveTrim(sid, state);
+        }
+      }
+    }
     const trimAt = trimAtFor(settings, request.model);
+    const crossing = tokens >= trimAt;
     // CONTEXT_COLD_TRIM: the prompt cache expired since the thread's last request, so a trim to the target costs no
     // extra cache write now, below the threshold too.
     const cold = coldTtl !== null && !force && gap0 > coldTtl
@@ -2040,10 +2148,16 @@ async function trimSession(request, settings, deps, { original, sid, store, item
         }
         const pad = settings.scratchpad ? store.readScratchpad(sid) : "";
         if (pad) note = `${scratchpadBlock(pad)}\n${note}`; // first, ahead of the recall instructions
+        // CONTEXT_RECAP_RESTART: the crossing's trim orders the whole pad written now and arms the restart;
+        // the mark holds the pad as sent, so an unchanged pad at the next request means no write happened.
+        const recapDue = settings.recapRestart && settings.scratchpad && crossing
+          && scratchpadAvailable(toolNames, original);
+        if (recapDue) note = `${note}\n${recapInstruction(sid, toolNames)}`;
         const carried = pickKeys(threads.get(root), REASON_KEYS);
         threads.delete(root);
         const entry = { cut: next, cut_fp: fingerprint(items[next]), note, format: FORMAT, updated: ts, ...carried };
         if (nextExempt.length) entry.keep_errors = nextExempt;
+        if (recapDue) entry.recap = fingerprint(pad);
         if (nextLlo !== null && settings.ledger) Object.assign(entry, { ledger_from: nextLlo, ledger_from_fp: fingerprint(items[nextLlo]) });
         if (nextGap !== null) Object.assign(entry, { gap: nextGap, gap_fp: fingerprint(items[nextGap]) });
         strip = nextStrip;
@@ -2066,7 +2180,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
       } else if (thread && cut === null && !threads.has(root)) store.saveTrim(sid, state);
     } else if (thread && cut === null && !threads.has(root)) store.saveTrim(sid, state);
     let nudge = null;
-    if (settings.scratchpad && !trim && !threads.get(root)?.nudge_fp && tokens >= trimAt * settings.scratchpadNudgeAt
+    if (settings.scratchpad && !trim && !restarted && !threads.get(root)?.nudge_fp && tokens >= trimAt * settings.scratchpadNudgeAt
         && scratchpadAvailable(toolNames, original)) {
       const text = scratchpadNudge(sid, toolNames);
       const last = items.length - 1;
@@ -2086,8 +2200,8 @@ async function trimSession(request, settings, deps, { original, sid, store, item
     }
     const ts = utcNow(deps.now?.());
     const recall = recallCallIds(original);
-    const fresh = settings.dedupResults !== false ? dedupNew(items, shown, found, recall) : [];
-    const { state: lstate, reuse, nudges: lnudges } = settings.ledger ? ledgerNew(items, shown, found, fresh, recall)
+    const fresh = settings.dedupResults !== false && !restarted ? dedupNew(items, shown, found, recall) : [];
+    const { state: lstate, reuse, nudges: lnudges } = settings.ledger && !restarted ? ledgerNew(items, shown, found, fresh, recall)
       : { state: null, reuse: [], nudges: [] };
     if (fresh.length || reuse.length) {
       // Recorded before the request leaves, so every later request renders the same pointer.
@@ -2119,12 +2233,13 @@ async function trimSession(request, settings, deps, { original, sid, store, item
     writeMaskedBlobs(store, sent, shown, record);
     storeMessages(store, sid, settings, original, sent, cut, shown, ts, deps);
     if (trim) recordEvent(store, sid, "trim", trim, ts);
+    if (recapEvent) recordEvent(store, sid, "recap_restart", recapEvent, ts);
     if (nudge) recordEvent(store, sid, "nudge", nudge, ts);
     if (fresh.length) recordEvent(store, sid, "dedup", { dropped: fresh.length }, ts);
     if (reuse.length) recordEvent(store, sid, "reuse", { dropped: reuse.length }, ts);
     if (reasonEvent) recordEvent(store, sid, "strip_batch", reasonEvent, ts);
     if (logFresh.length) recordEvent(store, sid, "log_reduce", { dropped: logFresh.length }, ts);
-    trimmed = trim ? TRIM_NEW : cut !== null ? TRIM_KEPT : TRIM_NONE;
+    trimmed = trim || recapEvent ? TRIM_NEW : cut !== null ? TRIM_KEPT : TRIM_NONE;
     return rendered;
   });
   // Measured like the estimate, so a later recordPromptUsage compares like with like.
