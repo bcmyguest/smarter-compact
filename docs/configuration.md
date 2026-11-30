@@ -23,9 +23,9 @@ OpenCode plugin options override the environment ([which reach what](#opencode-p
 | Variable | Default | Read by | Effect |
 | --- | --- | --- | --- |
 | `CONTEXT_PROXY_ENABLED` | `1` | proxy, OpenCode 2 | `0` forwards requests unchanged: no trim, compression, store or standing instruction |
-| `CONTEXT_TRIM_AT_TOKENS` | unset | proxy, OpenCode 2 | Set: one threshold in estimated prompt tokens for every model. Unset: the model id picks a threshold from `CONTEXT_TRIM_AT_OVERRIDES` merged over built-in `haiku` 95000, else `default` 125000 |
+| `CONTEXT_TRIM_AT_TOKENS` | unset | proxy, OpenCode 2 | Set: one threshold in estimated prompt tokens for every model. Unset: the model id picks a threshold from `CONTEXT_TRIM_AT_OVERRIDES` merged over the built-in family table ([Built-in model families](#built-in-model-families): `haiku` 95000, open-weight families later, `default` 125000) |
 | `CONTEXT_TRIM_AT_OVERRIDES` | unset | proxy, OpenCode 2 | JSON `{"<family>": tokens, "default": tokens}`; a family matches a substring of the lowercased model id. The CLI fills it from `config.toml` `[context_proxy.trim_at]`; set it by hand only where `config.toml` is not read (Docker) |
-| `CONTEXT_TRIM_TO_TOKENS` | unset | proxy, OpenCode 2 | Older in-turn tool steps stay while the request is under this many estimated tokens, capped at the trim threshold. Set: one target for every model; a value that is not a positive integer counts as unset. Unset: built-in `haiku` 50000, else 66000 |
+| `CONTEXT_TRIM_TO_TOKENS` | unset | proxy, OpenCode 2 | Older in-turn tool steps stay while the request is under this many estimated tokens, capped at the trim threshold. Set: one target for every model; a value that is not a positive integer counts as unset. Unset: built-in by family ([Built-in model families](#built-in-model-families): `haiku` 50000, open-weight families 75000–132000, else 66000) |
 | `CONTEXT_TRIM_MIN_GAIN_TOKENS` | `15000` | proxy, OpenCode 2 | Skips a new trim that would free fewer estimated tokens than this, so the cache and the pointer note are not rewritten for a small gain; a forced trim (`/compact`) ignores it; `0` off |
 | `CONTEXT_CLEAR_KEEP_RESULTS` | `10` | proxy, OpenCode 2 | `N` > 0: a trim first masks every tool result but the N newest, keeping turns and calls; it drops whole turns when masking leaves the prompt above the target; `0` off ([research](context-research.md#clearing-versus-turn-deletion-2026-11-05)) |
 | `CONTEXT_CLEAR_INPUTS_OVER_CHARS` | `2000` | proxy, OpenCode 2 | Where a trim clears, masks or evicts a tool result, each string over N characters in that call's input becomes a placeholder naming its blob; `0` off ([clearing](clearing.md#input-clearing-context_clear_inputs_over_chars)) |
@@ -52,6 +52,27 @@ OpenCode plugin options override the environment ([which reach what](#opencode-p
 | `CONTEXT_COLD_TRIM_SECONDS` | `3600` | proxy, OpenCode 2 | Cache lifetime a cold trim assumes when the request names none (non-Anthropic routes, the plugin) |
 | `CONTEXT_COLD_TRIM_MIN_GAIN_TOKENS` | `5000` | proxy, OpenCode 2 | Estimated tokens a cold trim must free, else the request goes up untrimmed |
 | `CONTEXT_CACHE_TTL_SPLIT` | `0` | proxy | `N` > 0, Anthropic route: message `cache_control` ttl `"1h"` goes up as `"5m"` while tools and system keep `"1h"`, until the thread's Nth idle gap over 5 minutes; `0` off ([cache timing](context-proxy.md#prompt-cache-timing)) |
+
+### Built-in model families
+
+With `CONTEXT_TRIM_AT_TOKENS` unset, the model id (lowercased, substring match, first row wins) picks a row below; `[context_proxy.trim_at]` entries replace a row per family. Open-weight models without compaction training collapse under tight budgets ([roadmap source 1](roadmap.md#sources): Qwen 3 Coder Next fell from 53.0 to 3.6 at a 16K budget), so their rows trim at about 85% of the family's usual context window, never below the 125000 default, and `trim_to` keeps 60% of the threshold (the default ratio is 53%). Rows run specific before general, so `qwen3-coder` precedes `qwen` and `devstral` precedes `mistral`; `halogen` precedes them all, since its ids may name another family (e.g. `halogen-qwen3.8-flash-next`) while its window is unverified.
+
+| Family | Usual window | Window source | trim_at | trim_to |
+| --- | --- | --- | --- | --- |
+| `haiku` | — (kept from before) | Anthropic's >100k billing tier, not a window | 95000 | 50000 |
+| `halogen` | unknown | no public model card found, so the default applies | 125000 | 75000 |
+| `qwen3-coder` | 262,144 | [Qwen3-Coder-30B-A3B-Instruct-FP8 card](https://huggingface.co/Qwen/Qwen3-Coder-30B-A3B-Instruct-FP8) ("262,144 natively"), [Qwen3-Coder blog](https://qwenlm.github.io/blog/qwen3-coder) | 220000 | 132000 |
+| `qwen` | 262,144 (256K) | [Qwen3-235B-A22B-Instruct-2507 card](https://huggingface.co/Qwen/Qwen3-235B-A22B-Instruct-2507) ("256K long-context understanding") | 220000 | 132000 |
+| `devstral` | 262,144 (256K) | [Mistral known limitations](https://docs.mistral.ai/resources/known-limitations) (Devstral 2: 256k) | 220000 | 132000 |
+| `mistral` | 131,072 (128K) | [Mistral known limitations](https://docs.mistral.ai/resources/known-limitations) (Mistral Small 3.2, Medium 3.1, Codestral: 128k) | 125000 | 75000 |
+| `deepseek` | 131,072 (128K) | [DeepSeek-V3.2 card](https://huggingface.co/deepseek-ai/DeepSeek-V3.2) ("maximum context length of only 128K") | 125000 | 75000 |
+| `glm` | 200,000 | [GLM-4.6 card](https://huggingface.co/zai-org/GLM-4.6) ("expanded from 128K to 200K") | 170000 | 102000 |
+| `kimi` | 262,144 (256K) | [Kimi-K2-Instruct-0905 card](https://huggingface.co/moonshotai/Kimi-K2-Instruct-0905) ("increased from 128k to 256k") | 220000 | 132000 |
+| `gpt-oss` | 131,072 | [gpt-oss-120b config.json](https://huggingface.co/openai/gpt-oss-120b/blob/main/config.json) (`max_position_embeddings`) | 125000 | 75000 |
+| `llama` | 131,072 (128K) | [Llama 3.3 70B Instruct card](https://huggingface.co/meta-llama/Llama-3.3-70B-Instruct) (128K) | 125000 | 75000 |
+| else | — | — | 125000 | 66000 |
+
+For a 128K-window family, 85% lands below the default, so the row stays at 125000; its `trim_to` still rises to 75000. The same tables live in `MODEL_TRIM_AT_TOKENS` and `MODEL_TRIM_TO_TOKENS` in `proxy/smarter_compact/settings.py` and `plugin/lib/context-trim.mjs`; a test keeps the two copies equal.
 
 ## Server-side tool-result clearing
 
