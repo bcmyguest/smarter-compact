@@ -142,7 +142,8 @@ _CLIENT_TEXT_RE = re.compile(
     r"(?:A peer session|The [^\n]+ plugin) sent a message while you were working:|"
     r"Base directory for this skill: |Tool loaded\.(?:\n\[id:[^\]\n]+\])*\Z|<teammate-message teammate_id=|"
     r"<(?:task-notification|local-command-[a-z]+|bash-(?:stdout|stderr|exit-code)|user-prompt-submit-hook|environment_context"
-    r"|turn_aborted|skill|subagent_notification)>|# AGENTS\.md instructions(?: for [^\n]+)?\n")
+    r"|turn_aborted|skill|subagent_notification|ide_selection|ide_opened_file)>"
+    r"|Another language model started to solve this problem and produced a summary|# AGENTS\.md instructions(?: for [^\n]+)?\n")
 # Tool results that hold words the user typed: a rejection with a reason, and the answers a question tool returns.
 _REJECT_REASON_RE = re.compile(
     r"The user doesn't want to proceed with this tool use\.[^\n]* the user said:\n"
