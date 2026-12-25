@@ -69,3 +69,20 @@ at about the cost of `keep50`. That was not what this plan set out to test; chec
 
 `restart12-every` (same build): 138 of 148 fixed, $1.03. It fails the cost rule too. It differs from `restart12` only by regular
 note reminders, yet fixed 7 fewer, so a gap of this size may be chance. That applies to the 145 of `restart12` as well.
+
+## Confirm step: `keep25-notes12` fails, `keep50` stays the default (2026-12-25)
+
+Seeds 6-9, 150 tickets, both arms on `9242dbf`, one session each per seed.
+
+| Setting | Fixed (s6/s7/s8/s9) | Cost | Requests | Lines read again |
+| --- | --- | --- | --- | --- |
+| `keep50` | 132 (36/34/35/27) | $0.88 | 525 | 5,610 |
+| `keep25-notes12` | 142 (34/36/34/38) | $1.02 | 742 | 8,414 |
+
+It had to cost at least 15% less and cost 15% more, so it stays opt-in. The 24% saving on the tuning seeds did not repeat.
+
+- The 10-ticket lead comes from seed 9, where `keep50` stopped with 11 tickets open. Without seed 9 it is 104 against 105 of
+  112 tickets, $0.70 against $0.69: no difference.
+- The larger note limit was hardly used: in the two `keep25-notes12` sessions checked (s8, s9) the notes held at most 3,508
+  characters at a trim. There the arm tested a deeper trim, not longer notes.
+- Some tickets cite helpers their text leaves out (`FAL_TESTS`, `NORM_DATA`). Every arm meets the same ones.
