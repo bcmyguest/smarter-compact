@@ -17,7 +17,7 @@ MODEL = "claude-haiku-5-5"
 TIMEOUT = 75 * 60
 HOOK_CHARS = 1500
 NATIVE_WINDOW = "128000"  # Claude Code compacts about 33K tokens below this window, near the proxy arms' 95K
-# PLAN-sizes.md: every arm runs the build in /sandbox/sc/notes; both the proxy and the MCP server get these settings.
+# PLAN-sizes.md: every arm runs the build in /sandbox/sc/$BUILD (notes); both the proxy and the MCP server get these settings.
 SIZES = {
     "keep50": {},
     "keep25-notes6": {"CONTEXT_TRIM_TO_TOKENS": "25000", "CONTEXT_SCRATCHPAD_MAX_CHARS": "6000"},
@@ -72,7 +72,7 @@ def main():
         env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = NATIVE_WINDOW
     elif arm != "plain":
         sizes = SIZES.get(arm, {})
-        code, key, state = Path("/sandbox/sc") / ("notes" if arm in SIZES else arm), "sk-bench-local", run / "state"
+        code, key, state = Path("/sandbox/sc") / (os.environ.get("BUILD", "notes") if arm in SIZES else arm), "sk-bench-local", run / "state"
         penv = {k: v for k, v in env.items() if k != "CLAUDE_CODE_OAUTH_TOKEN"}
         penv.update(LITELLM_MASTER_KEY=key, SMARTER_COMPACT_STATE_DIR=str(state), CONTEXT_DEBUG_SHAPES="1",
                     LITELLM_LOCAL_MODEL_COST_MAP="True", **sizes)
