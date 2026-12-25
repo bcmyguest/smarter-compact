@@ -128,7 +128,9 @@ const CLIENT_TEXT_RE = new RegExp("^(?:(?:Stop|TeammateIdle|TaskCreated|TaskComp
   + "|(?:The coordinator|Another Claude session) sent a message while you were working:"
   + "|(?:A message arrived from [^\\n]*:\\n)?<channel source="
   + "|(?:A peer session|The [^\\n]+ plugin) sent a message while you were working:"
-  + "|<(?:task-notification|local-command-[a-z]+|bash-(?:stdout|stderr|exit-code)|user-prompt-submit-hook|environment_context)>)");
+  + "|Base directory for this skill: |Tool loaded\\.(?:\\n\\[id:[^\\]\\n]+\\])*$|<teammate-message teammate_id="
+  + "|<(?:task-notification|local-command-[a-z]+|bash-(?:stdout|stderr|exit-code)|user-prompt-submit-hook|environment_context"
+  + "|turn_aborted)>)");
 /** What a note must hold when it replaces the turns, and when to write it; proxy RECAP_DETAIL, RECAP_SAME_STEP. */
 const RECAP_DETAIL = "For anything unfinished, give the file path, the line number and the exact lines that matter; for each "
   + "finished item, one short line. Never paste long output.";

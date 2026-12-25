@@ -133,14 +133,16 @@ RESTART_GLOSS = {
     "remaining_plan": ("what you were in the middle of and the exact next action first; then each open item with what you "
                        "already know about it (the symptom, the suspected place)"),
 }
-# Texts clients send in the user role that no user wrote (Claude Code 2.1.353's wording, Codex's environment_context).
+# Texts clients send in the user role that no user wrote (Claude Code 2.1.353's wording, Codex 0.173.0's tags).
 _CLIENT_TEXT_RE = re.compile(
     r"(?:Stop|TeammateIdle|TaskCreated|TaskCompleted) hook feedback:|\[Request interrupted(?: by user|:)|"
     r"\[SYSTEM NOTIFICATION - NOT USER INPUT\]|\[MESSAGE FROM NON-USER SOURCE|\[SCHEDULED TASK - AUTOMATED FIRING|"
     r"(?:The coordinator|Another Claude session) sent a message while you were working:|"
     r"(?:A message arrived from [^\n]*:\n)?<channel source=|"
     r"(?:A peer session|The [^\n]+ plugin) sent a message while you were working:|"
-    r"<(?:task-notification|local-command-[a-z]+|bash-(?:stdout|stderr|exit-code)|user-prompt-submit-hook|environment_context)>")
+    r"Base directory for this skill: |Tool loaded\.(?:\n\[id:[^\]\n]+\])*\Z|<teammate-message teammate_id=|"
+    r"<(?:task-notification|local-command-[a-z]+|bash-(?:stdout|stderr|exit-code)|user-prompt-submit-hook|environment_context"
+    r"|turn_aborted)>")
 # CONTEXT_RECAP_RESTART: what a note must hold when it replaces the turns, and when to write it.
 RECAP_DETAIL = ("For anything unfinished, give the file path, the line number and the exact lines that matter; for each "
                 "finished item, one short line. Never paste long output.")
