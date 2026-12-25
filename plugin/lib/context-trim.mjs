@@ -15,7 +15,7 @@ import { embeddingEndpoint } from "./local-embedding.mjs";
 import {
   LEDGER_HEAD, LEDGER_MAX, REUSE_PREFIX, coreId, effects, ledgerBlock, nudgeLine, reduceLog, runOutcome, strip, testCommand, walk,
 } from "./context-ledger.mjs";
-import { contextRoot, sanitizeSessionId } from "./context-store.mjs";
+import { SCRATCHPAD_MAX_CHARS, contextRoot, sanitizeSessionId, scratchpadMaxChars } from "./context-store.mjs";
 import { blobRef, chain, dropSession, openSession, scheduleEmbedding, storeSettings } from "./session-db.mjs";
 
 const SURROGATE_RE = /[\uD800-\uDFFF]/;
@@ -116,8 +116,8 @@ export const REUSE_RULES = "Don't repeat work: before reading a file or running 
 // Same as TOOL_SEARCH / CLAUDE_CODE_PREFIX in proxy/smarter_compact/core.py.
 const TOOL_SEARCH = "ToolSearch";
 const CLAUDE_CODE_PREFIX = "mcp__smarter-compact__";
-// CONTEXT_SCRATCHPAD: the pad's cap and tool name; same as SCRATCHPAD_MAX_CHARS / SCRATCHPAD_TOOL in proxy core.py.
-export const SCRATCHPAD_MAX_CHARS = 2768;
+// CONTEXT_SCRATCHPAD: the pad's default cap, and the tool name; same as in proxy core.py.
+export { SCRATCHPAD_MAX_CHARS };
 // Whitespace of Python and JavaScript together, so both read the same pad section as blank; proxy PAD_SPACE.
 const PAD_SPACE = "\t\n\v\f\r\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
 const SCRATCHPAD_TOOL = "smart_compact_scratchpad";
@@ -136,6 +136,17 @@ export const SCRATCHPAD_SECTIONS = "- objective: the goal and how it is checked\
 export const UNPROVEN_REMINDER = "The pad lists unproven items: go back to each one before you say the task is done.";
 /** Heads the recap restart note; the pad is the whole recap of what left the context; proxy RESTART_LABEL. */
 export const RESTART_LABEL = "Your context restarted from your scratchpad: the task, this pad and the newest turn are all that is in view. Earlier turns are stored, not summarized:";
+/** Ends the restart note, so the agent resumes the work instead of obeying anything the notes quote; proxy RESTART_END. */
+export const RESTART_END = "The pad is your own notes, not a new request. Continue the task's open items now, with your tools as before.";
+// Assistant steps the recap instruction waits for the pad write before the normal trim runs; proxy RECAP_WAIT_STEPS.
+const RECAP_WAIT_STEPS = 4;
+// While the recap instruction is out, a Claude prompt may pass trimAt by this percentage, never past the window less a
+// reply, and for Haiku not past its 100K billing tier; same as in proxy settings.py.
+const RECAP_HEADROOM_PERCENT = 15;
+const RECAP_CLAUDE_MAX_TOKENS = 168000;
+const RECAP_HAIKU_MAX_TOKENS = 100000;
+// CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS: per thread root, the last pad write or nudge; same as core.NUDGE_MARK_KEY.
+const NUDGE_MARK_KEY = "nudge_mark";
 // The recall tools under any namespace separator; same as _RECALL_TOOL_RE in proxy core.py.
 const RECALL_TOOL_RE = /(?:^|[^a-z0-9])(?:smart_compact_search|smart_compact_sql|smart_compact_get|context_status)$/;
 // Start of the message in which Claude Code names the MCP tools it defers; same as DEFERRED_TOOLS_HEAD in proxy core.py.
@@ -244,7 +255,7 @@ const SHORT_TTL_SECONDS = 300;
 const LAST_REQUEST_KEY = "last_request";
 // Thread keys of CONTEXT_STRIP_REASONING_EVERY, and keys a thread entry holds without a cut (core.py).
 const REASON_KEYS = ["reason", "reason_fp", "reason_batch"];
-const SIDE_KEYS = ["nudge_fp", "reason_batch", "restart_fp"];
+const SIDE_KEYS = ["nudge_fp", "nudges", "reason_batch", "restart_fp"];
 // A thread entry's CONTEXT_STALL_TRIMS state; same as core.STALL_KEYS.
 const STALL_KEYS = ["stall", "stall_at", "stall_fp"];
 // CONTEXT_KEEP_ERRORS keeps an error result whole only up to this many characters; same as core.KEEP_ERRORS_MAX_CHARS.
@@ -332,6 +343,10 @@ export function trimSettings(env = process.env, home = env.HOME) {
     // Agent scratchpad: one nudge near the threshold, the pad in every trim note (CONTEXT_SCRATCHPAD, default on).
     scratchpad: flag("CONTEXT_SCRATCHPAD"),
     scratchpadNudgeAt: fraction("CONTEXT_SCRATCHPAD_NUDGE_AT", DEFAULT_SCRATCHPAD_NUDGE_AT),
+    // Over 0: instead, one nudge per this many new estimated tokens since the last pad write or nudge.
+    scratchpadNudgeEveryTokens: Math.max(int("CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS", 0), 0),
+    // The pad's cap in characters; the MCP server reads the same variable (CONTEXT_SCRATCHPAD_MAX_CHARS).
+    scratchpadMaxChars: scratchpadMaxChars(env),
     // Recap restart: at the threshold write the whole pad, then restart to task + pad + newest turn (CONTEXT_RECAP_RESTART=1).
     recapRestart: flag("CONTEXT_RECAP_RESTART", "0"),
     // Each trim first clears every tool result but the newest N, keeping all turns and calls; 0 is off.
@@ -357,6 +372,16 @@ export function trimAtFor(settings, model) {
     if (id.includes(family)) return tokens;
   }
   return settings.trimDefault ?? settings.trimAtTokens;
+}
+
+/** The prompt size at which a trim to model no longer waits for the recap; Settings.recap_limit_for. */
+export function recapLimitFor(settings, model) {
+  const trimAt = trimAtFor(settings, model);
+  const name = modelName(model)?.toLowerCase() ?? "";
+  if (!name.includes("claude")) return trimAt;
+  let limit = Math.min(Math.floor((trimAt * (100 + RECAP_HEADROOM_PERCENT)) / 100), RECAP_CLAUDE_MAX_TOKENS);
+  if (name.includes("haiku") && trimAt < RECAP_HAIKU_MAX_TOKENS) limit = Math.min(limit, RECAP_HAIKU_MAX_TOKENS);
+  return Math.max(limit, trimAt);
 }
 
 /** The token count a trim of a request to model lands under, before the threshold caps it; Settings.trim_to_for. */
@@ -428,6 +453,12 @@ export function estimatePromptTokens(size, usage, root, defaultRatio) {
   const own = usageSample(usageThreads(usage)[root]);
   if (own) return Math.max(0, own[1] + Math.ceil((size - own[0]) / sampleRatio(own, defaultRatio)));
   return Math.ceil(size / sampleRatio(isObject(usage) ? usageSample(usage.last) : null, defaultRatio));
+}
+
+/** Tokens of `size` characters of conversation, at the ratio estimatePromptTokens uses; proxy estimate_added_tokens. */
+function estimateAddedTokens(size, usage, root, defaultRatio) {
+  const sample = usageSample(usageThreads(usage)[root]) ?? (isObject(usage) ? usageSample(usage.last) : null);
+  return Math.ceil(size / sampleRatio(sample, defaultRatio));
 }
 
 /** Store a reported prompt size into state.usage (proxy record_usage). False, state untouched, on bad values. */
@@ -1544,13 +1575,13 @@ export function stallText(sid, trims, names = LEGACY_RECALL_NAMES) {
 }
 
 /** The once-per-trim-cycle nudge to save task state; same text as scratchpad_nudge in proxy core.py. */
-export function scratchpadNudge(sid, names) {
+export function scratchpadNudge(sid, names, cap = SCRATCHPAD_MAX_CHARS) {
   const load = names.scratchpadLoad ? ` (load it first by calling ${names.scratchpadLoad})` : "";
   return "<compact-scratchpad-nudge>Your context will be trimmed soon: older turns will be removed. Save your "
     + "notes, then keep working: this is automatic, not a stopping point. The user is not waiting for an update. "
     + `Write them with ${names.scratchpad}(session_id="${sid}", command="update", objective=..., facts=..., `
     + "changes=..., verification=..., unproven=..., dead_ends=..., remaining_plan=...)" + load + ": each field is optional and an "
-    + `omitted one keeps its value, at most ${SCRATCHPAD_MAX_CHARS} characters in all. Notes for yourself, tersely:\n`
+    + `omitted one keeps its value, at most ${cap} characters in all. Notes for yourself, tersely:\n`
     + SCRATCHPAD_SECTIONS
     + "No logs, code or command output. The pad is kept and shown after every trim; update it only when the "
     + "goal, plan, a key fact or an unproven item changed.</compact-scratchpad-nudge>";
@@ -1578,33 +1609,37 @@ function hasUnproven(pad) {
   return !["", "none", "none."].includes(strip(body.join("\n"), PAD_SPACE).toLowerCase());
 }
 
-/** The pad in its tags, capped at SCRATCHPAD_MAX_CHARS, then UNPROVEN_REMINDER when it applies; proxy _pad_block. */
-function padBlock(text) {
-  const pad = text.slice(0, SCRATCHPAD_MAX_CHARS);
+/** The pad in its tags, cut to cap characters, then UNPROVEN_REMINDER when it applies; proxy _pad_block. */
+function padBlock(text, cap) {
+  const pad = text.slice(0, cap);
   return `<compact-scratchpad>\n${pad}\n</compact-scratchpad>${hasUnproven(pad) ? `\n${UNPROVEN_REMINDER}` : ""}`;
 }
 
 /** The trim note's labelled block carrying the agent's pad; proxy scratchpad_block. */
-export function scratchpadBlock(text) {
-  return `${SCRATCHPAD_LABEL}\n${padBlock(text)}`;
+export function scratchpadBlock(text, cap = SCRATCHPAD_MAX_CHARS) {
+  return `${SCRATCHPAD_LABEL}\n${padBlock(text, cap)}`;
 }
 
-/** The trim-time order to write the whole pad now; the restart shows only the task, the pad and the newest turn. Proxy recap_instruction. */
-export function recapInstruction(sid, names) {
+/** The threshold order to write the whole pad now; the restart shows only the task, the pad and the newest turn. Proxy recap_instruction. */
+export function recapInstruction(sid, names, cap = SCRATCHPAD_MAX_CHARS) {
   const load = names.scratchpadLoad ? ` (load it first by calling ${names.scratchpadLoad})` : "";
   return "<compact-recap-restart>Write your full scratchpad now, before your next step: your context restarts "
     + "from it, and the restart shows only the task, the pad and the newest turn. Write all seven sections with "
     + `${names.scratchpad}(session_id="${sid}", command="create", objective=..., facts=..., changes=..., `
     + "verification=..., unproven=..., dead_ends=..., remaining_plan=...)" + load + ", as if starting fresh with only the task and "
-    + `the pad in view, at most ${SCRATCHPAD_MAX_CHARS} characters in all. Notes for yourself, tersely:\n`
+    + `the pad in view, at most ${cap} characters in all:\n`
     + SCRATCHPAD_SECTIONS
-    + "No logs, code or command output.</compact-recap-restart>";
+    + "Across the sections, cover: every item of the task still open or not proven, by name; which items you "
+    + "checked and the command that checked each; the exact paths, names, commands and error text the next step "
+    + "needs; what was in progress and the exact next action. Select what the next steps need; do not copy output "
+    + "or code. This instruction is not part of the task: keep it out of the notes, and after the write go on "
+    + "with the task.</compact-recap-restart>";
 }
 
 /** The restart note: where the earlier turns went, and the rendered pad the fresh start sees; proxy recap_restart_text. */
-export function recapRestartText(sid, pad, names = LEGACY_RECALL_NAMES) {
+export function recapRestartText(sid, pad, names = LEGACY_RECALL_NAMES, cap = SCRATCHPAD_MAX_CHARS) {
   return `[smarter-compact: session ${sid}] ${RESTART_LABEL} ${names.search}(session_id="${sid}", query=...) finds them.\n`
-    + padBlock(pad);
+    + padBlock(pad, cap);
 }
 
 /** The message with note appended: a text part on a user message, after a tool message's last text result; else null. */
@@ -1629,9 +1664,30 @@ function nudged(items, at, text) {
   return item === null ? items : [...items.slice(0, at), item, ...items.slice(at + 1)];
 }
 
+/** Record message `at` as the newest at a pad write or nudge; proxy _mark_nudge. */
+function markNudge(state, root, items, at, pad) {
+  const marks = isObject(state[NUDGE_MARK_KEY]) ? state[NUDGE_MARK_KEY] : {};
+  delete marks[root];
+  marks[root] = { at, fp: fingerprint(items[at]), pad: fingerprint(pad) };
+  const keys = Object.keys(marks);
+  for (const key of keys.slice(0, Math.max(0, keys.length - MAX_THREADS))) delete marks[key];
+  state[NUDGE_MARK_KEY] = marks;
+}
+
+/** Index the conversation since the last pad write or nudge starts at; null restarts the count here; proxy _nudge_from. */
+function nudgeFrom(state, root, items, pad) {
+  const mark = isObject(state[NUDGE_MARK_KEY]) ? state[NUDGE_MARK_KEY][root] : null;
+  if (!isObject(mark)) return pad ? null : 0;
+  const at = locate(items, mark.at, mark.fp);
+  return at === null || mark.pad !== fingerprint(pad) ? null : at + 1;
+}
+
+/** Assistant messages, the unit CONTEXT_STRIP_REASONING_EVERY and the recap wait count in; proxy evict.step_count. */
+const stepCount = (items) => items.filter((x) => x?.role === "assistant").length;
+
 /** Index the recap restart keeps from: the newest user message, or an open tool call and its results; proxy restart_tail. */
 export function restartTail(items) {
-  let j = items.length - 1;
+  const j = newestUnpinned(items);
   if (j < 0 || isPinned(items[j])) return null;
   if (items[j]?.role === "assistant") return j;
   const answered = new Set();
@@ -1647,13 +1703,12 @@ export function restartTail(items) {
   return [...calls].some((id) => answered.has(id)) ? top + 1 : j;
 }
 
-/** The restart view: pinned messages, the task carrying the pad note, and every message from `tail` on; proxy recap_view. */
+/** The restart view: pinned messages not in `released`, the task carrying the pad note, and every message from `tail` on; proxy recap_view. */
 export function recapView(items, first, tail, note) {
   const out = [];
   items.forEach((x, j) => {
-    if (isPinned(x)) out.push(x);
-    else if (j === first) out.push(prependNote(x, note));
-    else if (j >= tail) out.push(x);
+    if (j === first) out.push(prependNote(x, note));
+    else if (j >= tail || (isPinned(x) && !released.has(x))) out.push(x);
   });
   return out;
 }
@@ -1661,7 +1716,7 @@ export function recapView(items, first, tail, note) {
 /** render's index map for recapView: every kept message in its un-noted form; proxy recap_shown. */
 export function recapShown(items, tail) {
   const shown = new Map();
-  items.forEach((x, j) => { if (isPinned(x) || j >= tail) shown.set(j, x); });
+  items.forEach((x, j) => { if (j >= tail || (isPinned(x) && !released.has(x))) shown.set(j, x); });
   return shown;
 }
 
@@ -2163,7 +2218,11 @@ async function trimSession(request, settings, deps, { original, sid, store, item
     // recorded ledger blocks from llo on (CONTEXT_LEDGER).
     let nudgePos = nudgeAt;
     let nudgeText = threads.has(root) ? threads.get(root).nudge : null;
-    const dress = (b) => ledgered(nudged(b, nudgePos, nudgeText), lfound, llo);
+    // The recap instruction and the CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS nudges, each on its message until the next trim.
+    let extra = (threads.get(root)?.nudges ?? []).map((n) => [locate(items, n.at, n.fp), n]);
+    // Where this cycle's recap instruction sits, null when none is in view.
+    let asked = extra.find(([j, n]) => j !== null && n.ask)?.[0] ?? null;
+    const dress = (b) => ledgered(extra.reduce((acc, [j, n]) => nudged(acc, j, n.text), nudged(b, nudgePos, nudgeText)), lfound, llo);
     let sent = dress(base);
     const inputs = settings.clearInputsOverChars ?? 0;
     const old = Boolean(settings.stripOldReasoning);
@@ -2177,7 +2236,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
     if (every > 0) {
       // CONTEXT_STRIP_REASONING_EVERY: at each new batch of `every` assistant steps the reasoning bound may move to the
       // latest assistant message, when that strips at least stripReasoningMinTokens.
-      const batch = Math.floor(items.filter((x) => x?.role === "assistant").length / every);
+      const batch = Math.floor(stepCount(items) / every);
       const lastBatch = reasonLocated ? thread?.reason_batch : null;
       if (batch > 0 && (!Number.isInteger(lastBatch) || batch > lastBatch)) {
         const entry = threads.get(root) ?? { format: FORMAT, updated: utcNow(deps.now?.()) };
@@ -2188,7 +2247,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
         if (top < items.length && (rbound === null || top > rbound)) {
           const movedBase = reasonStripped(base, top);
           const movedShown = new Map();
-          const rsent = ledgered(nudged(movedBase, nudgePos, nudgeText), lfound, llo);
+          const rsent = dress(movedBase);
           const rview = render(rsent, cut, note, first, gap, decorate, strip, clear, mode, movedShown, inputs, old, exempt, outcomes);
           const freed = estimatePromptTokens(baseChars + sizeChars(true, rendered), state.usage, root, ratio)
             - estimatePromptTokens(baseChars + sizeChars(true, rview), state.usage, root, ratio);
@@ -2208,39 +2267,69 @@ async function trimSession(request, settings, deps, { original, sid, store, item
     // again; a due recap restarts on the first request whose pad was rewritten after the instruction.
     let restarted = false;
     let recapEvent = null;
-    if (settings.recapRestart && settings.scratchpad) {
-      const entry = threads.get(root) ?? {};
+    let pending = false;
+    const cap = settings.scratchpadMaxChars ?? SCRATCHPAD_MAX_CHARS;
+    const recapOn = Boolean(settings.recapRestart && settings.scratchpad);
+    if (recapOn) {
+      let entry = threads.get(root) ?? {};
       if (entry.restart_fp) {
         const at = locate(items, entry.restart_at, entry.restart_fp);
         if (at === null) {
           threads.delete(root);
           store.saveTrim(sid, state);
+          [entry, extra, asked] = [{}, [], null];
         } else if (first !== null && entry.restart_note) {
+          if (settings.systemKeepTokens > 0 && entry.system_fp) {
+            system = locate(items, entry.system, entry.system_fp);
+            gone = release(items, system);
+          }
           rendered = recapView(sent, first, at, entry.restart_note);
           shown = recapShown(sent, at);
           // The restart view is what goes up: estimate it, so the next crossing is measured on real bytes.
           tokens = estimatePromptTokens(baseChars + sizeChars(old, rendered), state.usage, root, ratio);
           [cut, restarted] = [at, true];
         }
-      } else if (entry.recap != null) {
+      }
+      if (entry.recap != null) {
         const pad = store.peekScratchpad(sid);
         const tail = pad && fingerprint(pad) !== entry.recap ? restartTail(sent) : null;
         if (tail !== null && first !== null) {
-          const note = recapRestartText(sid, pad, toolNames);
+          store.readScratchpad(sid); // archives a copy, as a trim does
+          // The instruction leaves with the turns, also when it sits on the newest one.
+          [nudgePos, extra, asked] = [null, [], null];
+          sent = dress(base);
+          if (settings.systemKeepTokens > 0) {
+            system = systemBound(items, settings.systemKeepTokens, ratio, system);
+            gone = release(items, system);
+          }
+          let note = recapRestartText(sid, pad, toolNames, cap);
+          const goneText = releasedText(gone);
+          if (goneText) {
+            store.writeBlob(blobId(goneText), goneText);
+            note = `${note}\n${releasedNote(blobId(goneText))}`;
+          }
+          note = `${note}\n${RESTART_END}`;
           const view = recapView(sent, first, tail, note);
           const nextShown = recapShown(sent, tail);
           const after = estimatePromptTokens(baseChars + sizeChars(old, view), state.usage, root, ratio);
           recapEvent = { tokens_before: tokens, tokens_after: after, dropped: items.length - nextShown.size };
           threads.set(root, { restart_at: tail, restart_fp: fingerprint(items[tail]), restart_note: note,
-            format: FORMAT, updated: utcNow(deps.now?.()), ...pickKeys(entry, STALL_KEYS) });
+            format: FORMAT, updated: utcNow(deps.now?.()), ...pickKeys(entry, STALL_KEYS),
+            ...(gone.length && system < items.length ? { system, system_fp: fingerprint(items[system]) } : {}) });
           while (threads.size > MAX_THREADS) threads.delete(threads.keys().next().value);
           store.saveTrim(sid, state);
           if (force) store.clearForce(sid);
           [rendered, shown, tokens, cut, restarted] = [view, nextShown, after, tail, true];
         } else {
-          // No pad write within one turn of the instruction, or an empty pad: the trim stands.
-          delete entry.recap;
-          store.saveTrim(sid, state);
+          // No pad write yet: wait a few steps, one when the trim already ran and the tool needs no loading.
+          const wait = asked !== null || toolNames.scratchpadLoad ? RECAP_WAIT_STEPS : 1;
+          const lost = asked === null && (entry.nudges ?? []).some((n) => n.ask);
+          pending = !lost && stepCount(items.slice((entry.recap_at ?? 0) + 1)) < wait;
+          if (!pending) {
+            delete entry.recap;
+            delete entry.recap_at;
+            store.saveTrim(sid, state);
+          }
         }
       }
     }
@@ -2250,7 +2339,29 @@ async function trimSession(request, settings, deps, { original, sid, store, item
     // extra cache write now, below the threshold too.
     const cold = coldTtl !== null && !force && gap0 > coldTtl
       && Math.min(trimToFor(settings, request.model), trimAt) < tokens && tokens < trimAt;
-    if (force || tokens >= trimAt || cold) {
+    const roomy = tokens < recapLimitFor(settings, request.model);
+    const hold = pending && asked !== null && roomy && !force;
+    const noteAt = newestUnpinned(items);
+    let ask = false;
+    if (recapOn && crossing && roomy && !force && !pending && asked === null && !recapEvent && first !== null
+        && scratchpadAvailable(toolNames, original)) {
+      // Ask without trimming when the message takes a note and a restart, its pad full, would free enough.
+      const left = estimatePromptTokens(baseChars + sizeChars(old, recapView(base, first, items.length, "")), state.usage, root, ratio);
+      ask = nudged(base, noteAt, "x") !== base && tokens - left >= (settings.trimMinGainTokens ?? 0)
+        && left + estimateAddedTokens(cap, state.usage, root, ratio) < trimAt;
+    }
+    // CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS: counted on the client's own history, so a trim does not reset it.
+    const everyTokens = settings.scratchpad ? settings.scratchpadNudgeEveryTokens ?? 0 : 0;
+    let nudgeDue = false;
+    if (everyTokens > 0) {
+      const pad = store.peekScratchpad(sid);
+      const start = nudgeFrom(state, root, items, pad);
+      if (start === null) {
+        markNudge(state, root, items, items.length - 1, pad);
+        store.saveTrim(sid, state);
+      } else nudgeDue = estimateAddedTokens(sizeChars(old, items.slice(start)), state.usage, root, ratio) >= everyTokens;
+    }
+    if (force || (crossing && !ask && !hold) || (cold && !hold)) {
       let nextClearAt = nextClear(items, settings.clearKeepResults, clear);
       // CONTEXT_KEEP_ERRORS: the trim exempts the newest error results the view still shows whole.
       const nextExempt = settings.keepErrors > 0 ? errorIds(items, settings.keepErrors, shown, outcomes) : [];
@@ -2359,19 +2470,22 @@ async function trimSession(request, settings, deps, { original, sid, store, item
         const stalled = settings.stallTrims > 0 && stall >= settings.stallTrims;
         if (stalled) note = `${note}\n${stallText(sid, stall, toolNames)}`;
         const pad = settings.scratchpad ? store.readScratchpad(sid) : "";
-        if (pad) note = `${scratchpadBlock(pad)}\n${note}`; // first, ahead of the recall instructions
-        // CONTEXT_RECAP_RESTART: the crossing's trim orders the whole pad written now and arms the restart;
+        if (pad) note = `${scratchpadBlock(pad, cap)}\n${note}`; // first, ahead of the recall instructions
+        // CONTEXT_RECAP_RESTART: a crossing with no headroom trims first, and its note carries the instruction;
         // the mark holds the pad as sent, so an unchanged pad at the next request means no write happened.
-        const recapDue = settings.recapRestart && settings.scratchpad && crossing
+        const recapDue = recapOn && crossing && asked === null && !recapEvent
           && scratchpadAvailable(toolNames, original);
-        if (recapDue) note = `${note}\n${recapInstruction(sid, toolNames)}`;
+        if (recapDue) note = `${note}\n${recapInstruction(sid, toolNames, cap)}`;
         const carried = pickKeys(threads.get(root), REASON_KEYS);
         threads.delete(root);
         const entry = { cut: next, cut_fp: fingerprint(items[next]), note, format: FORMAT, updated: ts, ...carried };
         if (nextExempt.length) entry.keep_errors = nextExempt;
         if (keepTest !== null) entry.keep_test = keepTest;
         if (settings.stallTrims > 0) Object.assign(entry, { stall, stall_at: original.length, stall_fp: fingerprint(original.at(-1)) });
-        if (recapDue) entry.recap = fingerprint(pad);
+        if (recapDue) {
+          Object.assign(entry, { recap: fingerprint(pad), recap_at: items.length - 1 });
+          if (everyTokens > 0) markNudge(state, root, items, items.length - 1, pad);
+        }
         if (nextLlo !== null && settings.ledger) Object.assign(entry, { ledger_from: nextLlo, ledger_from_fp: fingerprint(items[nextLlo]) });
         if (nextGap !== null) Object.assign(entry, { gap: nextGap, gap_fp: fingerprint(items[nextGap]) });
         strip = nextStrip;
@@ -2390,14 +2504,37 @@ async function trimSession(request, settings, deps, { original, sid, store, item
         const after = estimatePromptTokens(baseChars + sizeChars(old, rendered), state.usage, root, ratio);
         trim = { tokens_before: tokens, tokens_after: after, dropped };
         if (cold) trim.location = "cold";
-        if (settings.scratchpad) trim.scratchpad_chars = Math.min(pad.length, SCRATCHPAD_MAX_CHARS);
-        [sent, exempt, nudgePos, llo] = [tbase, tExempt, null, nextLlo];
+        if (settings.scratchpad) trim.scratchpad_chars = Math.min(pad.length, cap);
+        [sent, exempt, nudgePos, extra, llo] = [tbase, tExempt, null, [], nextLlo];
       } else if (thread && cut === null && !threads.has(root)) store.saveTrim(sid, state);
     } else if (thread && cut === null && !threads.has(root)) store.saveTrim(sid, state);
     let nudge = null;
-    if (settings.scratchpad && !trim && !restarted && !threads.get(root)?.nudge_fp && tokens >= trimAt * settings.scratchpadNudgeAt
+    nudgeDue = nudgeDue && !trim && asked === null && !pending && !recapEvent && scratchpadAvailable(toolNames, original)
+      && nudged(base, noteAt, "x") !== base;
+    if (ask || nudgeDue) {
+      // The threshold's recap instruction, or a CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS nudge.
+      const pad = store.peekScratchpad(sid);
+      const added = { at: noteAt, fp: fingerprint(items[noteAt]), text: (ask ? recapInstruction : scratchpadNudge)(sid, toolNames, cap), ask };
+      const entry = threads.get(root) ?? { format: FORMAT, updated: utcNow(deps.now?.()) };
+      entry.nudges = [...(entry.nudges ?? []), added];
+      if (ask) Object.assign(entry, { recap: fingerprint(pad), recap_at: noteAt });
+      if (everyTokens > 0) markNudge(state, root, items, noteAt, pad);
+      threads.set(root, entry);
+      while (threads.size > MAX_THREADS) threads.delete(threads.keys().next().value);
+      store.saveTrim(sid, state);
+      extra = [...extra, [noteAt, added]];
+      sent = dress(base);
+      shown = new Map();
+      if (restarted) {
+        rendered = recapView(sent, first, cut, entry.restart_note);
+        shown = recapShown(sent, cut);
+      } else rendered = render(sent, cut, note, first, gap, decorate, strip, clear, mode, shown, inputs, old, exempt, outcomes);
+      nudge = { tokens_before: tokens };
+    }
+    // None ahead of the recap instruction, which would have the agent write the whole pad twice in a cycle.
+    if (settings.scratchpad && !trim && !restarted && !recapOn && everyTokens <= 0 && !threads.get(root)?.nudge_fp && tokens >= trimAt * settings.scratchpadNudgeAt
         && scratchpadAvailable(toolNames, original)) {
-      const text = scratchpadNudge(sid, toolNames);
+      const text = scratchpadNudge(sid, toolNames, cap);
       const last = items.length - 1;
       if (nudged(base, last, text) !== base) {
         // Recorded on the newest item, so every later request re-renders it unchanged.
@@ -2426,7 +2563,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
       }
       state.dedup = [...raw, ...[...fresh, ...reuse].map(([d]) => d)].slice(-DEDUP_MAX);
       store.saveTrim(sid, state);
-      if (settings.ledger) {
+      if (settings.ledger || extra.length) {
         // Rebuilt in the order every later request renders: pointers, then the nudge and ledger blocks.
         found = dedupFound(items, [...dedup, ...[...fresh, ...reuse].map(([d]) => d)]);
         base = makeBase(found);

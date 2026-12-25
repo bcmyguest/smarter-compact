@@ -20,6 +20,17 @@ const SMART_COMPACT_TAG = /<command-name>\/(?:smarter-compact|smart-compact)<\/c
 /** ASCII whitespace only, so the hooks and the proxy trim the same characters (session ids, SMARTER_COMPACT_STATE_DIR). */
 const ASCII_TRIM_RE = /^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g;
 const SID_UNSAFE_RE = /[^A-Za-z0-9._-]/gu;
+/** The scratchpad's cap in characters and the range CONTEXT_SCRATCHPAD_MAX_CHARS accepts; same as proxy settings.py. */
+export const SCRATCHPAD_MAX_CHARS = 2768;
+const SCRATCHPAD_MAX_CHARS_RANGE = [500, 50000];
+
+/** CONTEXT_SCRATCHPAD_MAX_CHARS when it is plain digits within SCRATCHPAD_MAX_CHARS_RANGE, else the default. */
+export function scratchpadMaxChars(env = process.env) {
+  const raw = String(env.CONTEXT_SCRATCHPAD_MAX_CHARS ?? "").trim();
+  const value = /^[0-9]{1,9}$/.test(raw) ? Number(raw) : 0;
+  const [low, high] = SCRATCHPAD_MAX_CHARS_RANGE;
+  return value >= low && value <= high ? value : SCRATCHPAD_MAX_CHARS;
+}
 
 /**
  * `$SMARTER_COMPACT_STATE_DIR/context` (value trimmed). `OPENMEM_STATE_DIR` is still read for setups

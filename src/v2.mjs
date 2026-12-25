@@ -61,8 +61,9 @@ async function registerSearchTools(ctx, { home, env, enabled, directory }) {
         environment: {
           HOME: home,
           SMARTER_COMPACT_STATE_DIR: stateParent(home, env),
-          // The server lists the scratchpad tool unless it sees CONTEXT_SCRATCHPAD=0, so forward the flag when set.
+          // The server lists the scratchpad tool unless it sees CONTEXT_SCRATCHPAD=0, so forward the flag and the pad cap when set.
           ...(env.CONTEXT_SCRATCHPAD ? { CONTEXT_SCRATCHPAD: env.CONTEXT_SCRATCHPAD } : {}),
+          ...(env.CONTEXT_SCRATCHPAD_MAX_CHARS ? { CONTEXT_SCRATCHPAD_MAX_CHARS: env.CONTEXT_SCRATCHPAD_MAX_CHARS } : {}),
         },
         enabled: true,
       },

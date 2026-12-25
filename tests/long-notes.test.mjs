@@ -1,0 +1,167 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { sessionPadText } from "../plugin/lib/compact-pad.mjs";
+import { RESTART_END, SCRATCHPAD_MAX_CHARS, trimContext, trimSettings } from "../plugin/lib/context-trim.mjs";
+import {
+  SCRATCHPAD_MCP_TOOL, SCRATCHPAD_SECTIONS, callContextStoreTool, contextStoreTools,
+} from "../plugin/lib/mcp/context-store.mjs";
+import { rmHome } from "./rm-home.mjs";
+
+// Same cases as proxy/tests/test_long_notes.py on the OpenCode path, and the pad cap in the MCP server and the hook.
+
+const SID = "sess-1";
+const HAIKU = "claude-haiku-5-5";
+const RECAP_TAG = "<compact-recap-restart>";
+const NUDGE_TAG = "<compact-scratchpad-nudge>";
+const RESULT_CHARS = 5000;
+const LONG_PAD = `## Objective\nfix every bug\n\n## Unproven\n${Array.from({ length: 300 }, (_, k) => `- bug ${k}: cause not found`).join("\n")}`;
+const TASK = { role: "user", content: [{ type: "text", text: "THE TASK" }] };
+const RECAP = { CONTEXT_RECAP_RESTART: "1" };
+const EVERY = { CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS: "20000" };
+
+const step = (k, size = RESULT_CHARS) => [
+  { role: "assistant", content: [{ type: "tool-call", id: `s${k}`, name: "bash", input: { command: `cat f${k}` } }] },
+  { role: "tool", content: [{ type: "tool-result", id: `s${k}`, name: "bash",
+    result: { type: "text", value: `file ${k} ${String.fromCharCode(97 + (k % 26)).repeat(size)}` } }] }];
+const has = (view, text) => JSON.stringify(view).includes(JSON.stringify(text).slice(1, -1));
+const count = (view, text) => JSON.stringify(view).split(text).length - 1;
+
+function withHome(fn) {
+  return async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "sc-long-"));
+    try { await fn(home); } finally { rmHome(home); }
+  };
+}
+
+function send(home, messages, env, model = HAIKU) {
+  const settings = trimSettings({ CONTEXT_TRIM_AT_TOKENS: "95000", CONTEXT_SCRATCHPAD_MAX_CHARS: "12000",
+    CONTEXT_COMPRESS_OVER_TOKENS: "0", SMARTER_COMPACT_STATE_DIR: home, ...env }, home);
+  return trimContext({ sessionID: SID, model, system: "S".repeat(40000), messages: structuredClone(messages),
+    tools: [{ name: "smart_compact_scratchpad" }] }, settings);
+}
+
+async function grow(home, msgs, env, until, start = 0) {
+  const views = [];
+  for (let k = start; k < start + 60; k++) {
+    msgs = [...msgs, ...step(k)];
+    views.push(await send(home, msgs, env));
+    if (until(views.at(-1))) return [msgs, views];
+  }
+  throw new Error("never reached");
+}
+
+function writePad(home, text) {
+  const file = path.join(home, "context", "scratchpad", `${SID}.md`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+}
+
+function events(home, kind) {
+  const db = new DatabaseSync(path.join(home, "context", "sessions", `${SID}.db`));
+  try { return db.prepare("SELECT * FROM events WHERE kind = ? ORDER BY id").all(kind); } finally { db.close(); }
+}
+
+const rewrites = (views) => views.slice(1).filter((b, k) => JSON.stringify(b.slice(0, views[k].length)) !== JSON.stringify(views[k])).length;
+const asked = (view) => count(view, RECAP_TAG) > 0;
+
+test("a cycle restarts from a long pad with one cache rewrite", withHome(async (home) => {
+  let [msgs, views] = await grow(home, [TASK], RECAP, asked);
+  assert.equal(count(views, NUDGE_TAG), 0);
+  writePad(home, LONG_PAD);
+  assert.ok(LONG_PAD.length > SCRATCHPAD_MAX_CHARS);
+  msgs = [...msgs, ...step(100)];
+  views.push(await send(home, msgs, RECAP));
+  const restarted = views.at(-1);
+  assert.ok(has(restarted[0], "THE TASK") && has(restarted[0], LONG_PAD) && has(restarted[0], RESTART_END));
+  assert.deepEqual(restarted.slice(1), msgs.slice(-2));
+  for (let k = 101; k < 105; k++) {
+    msgs = [...msgs, ...step(k)];
+    views.push(await send(home, msgs, RECAP));
+  }
+  assert.equal(rewrites(views), 1);
+  assert.equal(events(home, "trim").length, 0);
+  assert.equal(events(home, "recap_restart").length, 1);
+  assert.ok(events(home, "recap_restart")[0].tokens_after < 25000);
+  const [next, more] = await grow(home, msgs, RECAP, asked, 200);
+  writePad(home, `${LONG_PAD}\n- one more`);
+  more.push(await send(home, [...next, ...step(300)], RECAP));
+  assert.equal(rewrites([views.at(-1), ...more]), 1);
+  assert.equal(more.at(-1).length, 3);
+}));
+
+test("without a pad write the wait ends in one ordinary trim", withHome(async (home) => {
+  let [msgs, views] = await grow(home, [TASK], RECAP, asked);
+  for (let k = 100; k < 104; k++) {
+    msgs = [...msgs, ...step(k, 500)];
+    views.push(await send(home, msgs, RECAP));
+  }
+  assert.equal(events(home, "trim").length, 1);
+  assert.equal(rewrites(views), 1);
+  assert.equal(rewrites(views.slice(0, -1)), 0);
+  assert.equal(asked(views.at(-1)), false);
+}));
+
+test("growth past the bound trims at once", withHome(async (home) => {
+  const [msgs] = await grow(home, [TASK], RECAP, asked);
+  const view = await send(home, [...msgs, ...step(100, 60000)], RECAP);
+  assert.equal(events(home, "trim").length, 1);
+  assert.equal(asked(view), false);
+}));
+
+test("nudges come every N tokens, stay byte-identical and restart at a pad write", withHome(async (home) => {
+  let msgs = [TASK];
+  const views = [];
+  for (let k = 0; k < 36; k++) {
+    if (k === 26) writePad(home, LONG_PAD);
+    msgs = [...msgs, ...step(k)];
+    views.push(await send(home, msgs, EVERY));
+  }
+  assert.deepEqual(views.map((v) => count(v, NUDGE_TAG)), [...Array(9).fill(0), ...Array(10).fill(1), ...Array(17).fill(2)]);
+  assert.equal(rewrites(views), 0);
+}));
+
+test("nudges leave the restart cycle one instruction and go on after it", withHome(async (home) => {
+  const env = { ...RECAP, ...EVERY };
+  let [msgs, views] = await grow(home, [TASK], env, asked);
+  assert.equal(count(views.at(-1).at(-1), NUDGE_TAG), 0);
+  writePad(home, LONG_PAD);
+  msgs = [...msgs, ...step(100)];
+  views.push(await send(home, msgs, env));
+  assert.equal(count(views.at(-1), NUDGE_TAG), 0);
+  const [next, more] = await grow(home, msgs, env, (v) => count(v, NUDGE_TAG) > 0, 101);
+  assert.equal(more.length, 10);
+  more.push(await send(home, [...next, ...step(200)], env));
+  assert.equal(rewrites([...views, ...more]), 1);
+}));
+
+test("a long pad rides ordinary trims whole", withHome(async (home) => {
+  writePad(home, LONG_PAD);
+  const [, views] = await grow(home, [TASK], {}, (v) => count(v, "<compact-scratchpad>") > 0);
+  assert.ok(has(views.at(-1), LONG_PAD));
+  assert.deepEqual(events(home, "trim").map((e) => e.scratchpad_chars), [LONG_PAD.length]);
+}));
+
+test("the MCP server scales the section caps and a pad full in every section fits", withHome(async (home) => {
+  for (const cap of [500, 2768, 12000, 50000]) {
+    const env = { HOME: home, SMARTER_COMPACT_STATE_DIR: home, CONTEXT_SCRATCHPAD_MAX_CHARS: String(cap) };
+    const tool = contextStoreTools(env).at(-1);
+    assert.match(tool.description, new RegExp(`At most ${cap} characters in all`));
+    const caps = Object.fromEntries(SCRATCHPAD_SECTIONS.map((key) => [key,
+      Number(tool.inputSchema.properties[key].description.match(/at most (\d+) characters$/)[1])]));
+    const full = Object.fromEntries(SCRATCHPAD_SECTIONS.map((key) => [key, "x".repeat(caps[key])]));
+    const call = (args) => callContextStoreTool("smart_compact_scratchpad", { session_id: SID, ...args }, { env });
+    const written = await call({ command: "create", ...full });
+    assert.ok(written.chars <= cap && written.chars > cap - 8, `${written.chars} of ${cap}`);
+    assert.equal(written.max_chars, cap);
+    assert.equal(sessionPadText(env, SID).length, written.chars);
+    await assert.rejects(async () => call({ command: "update", facts: "x".repeat(caps.facts + 1) }), /facts would be/);
+    await assert.rejects(async () => call({ command: "create", file_text: "x".repeat(cap + 1) }), new RegExp(`over the ${cap} cap`));
+  }
+  for (const raw of [undefined, "", "499", "50001", "12k"]) {
+    assert.deepEqual(contextStoreTools({ CONTEXT_SCRATCHPAD_MAX_CHARS: raw }).at(-1), SCRATCHPAD_MCP_TOOL);
+  }
+}));

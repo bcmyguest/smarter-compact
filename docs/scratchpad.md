@@ -25,6 +25,10 @@ When the estimated prompt passes `CONTEXT_SCRATCHPAD_NUDGE_AT` (default `0.75`) 
 
 and to leave out logs, code and command output. If a pad exists, it asks for an update only when the goal, plan, a key fact or an unproven item changed. The nudge re-arms after each trim. A request that trims sends no nudge, so a single step that jumps past the threshold skips it for that cycle. Nor does a request that cannot reach the tool: the nudge needs `smart_compact_scratchpad` in the request's tools, or, when Claude Code defers MCP tools behind ToolSearch, named in its deferred-tool list.
 
+`CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS=N` (default `0`, off) replaces that single nudge with one after every `N` estimated tokens of new conversation, counted from the last pad write or nudge, whichever is later. The text and placement are the same; each nudge stays on its item, byte for byte, until the next trim. A request that trims, or that carries or awaits the [recap restart](context-management.md#recap-restart) instruction, sends none.
+
+With `CONTEXT_RECAP_RESTART=1` the `CONTEXT_SCRATCHPAD_NUDGE_AT` nudge is off: the threshold instruction asks for the whole pad.
+
 ## Tool
 
 `smart_compact_scratchpad(session_id, command, ...)`, offered unless `CONTEXT_SCRATCHPAD=0`. The commands follow [Anthropic's memory tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool), with seven section fields added:
@@ -49,7 +53,7 @@ The pad holds seven sections. All but `unproven` have the same names and order a
 | `dead_ends` | approaches that failed and why | 300 |
 | `remaining_plan` | the next steps | 350 |
 
-The file is the sections rendered as markdown: `## Objective`, `## Facts and decisions`, `## Changes`, `## Verification`, `## Unproven`, `## Dead ends`, `## Remaining plan`, in that order, empty sections omitted, sections separated by a blank line. The total cap is 2,768 characters: the section caps sum to 2,650, and the headings and blank lines add 118, so a pad full in every section fits. An edit whose result would exceed a section cap or the total fails with the sizes and the caps, and leaves the file unchanged. Writes are atomic (temp file and rename). The file is `<store root>/scratchpad/<sid>.md` ([context store](context-store.md#location)).
+The file is the sections rendered as markdown: `## Objective`, `## Facts and decisions`, `## Changes`, `## Verification`, `## Unproven`, `## Dead ends`, `## Remaining plan`, in that order, empty sections omitted, sections separated by a blank line. The total cap is 2,768 characters: the section caps sum to 2,650, and the headings and blank lines add 118, so a pad full in every section fits. `CONTEXT_SCRATCHPAD_MAX_CHARS=N` (500 to 50,000) sets another total, and each section cap becomes `floor(cap × (N − 118) / 2650)`; the MCP server and the proxy (or plugin) each read it from their own environment, so set it for both. An edit whose result would exceed a section cap or the total fails with the sizes and the caps, and leaves the file unchanged. Writes are atomic (temp file and rename). The file is `<store root>/scratchpad/<sid>.md` ([context store](context-store.md#location)).
 
 Free text still works and old pads lose nothing. `create`'s `file_text` stores the text as given; a pad with no `## ` headings reads as the `facts` section — facts is the catch-all bucket — and an unknown heading keeps its line and its lines, filed under facts. The next `update` re-renders the whole pad under the section headings.
 
@@ -60,7 +64,7 @@ The trim note opens with the pad, ahead of the recall instructions (shown inline
 ```text
 Your scratchpad, kept across trims (possibly stale; update it if the goal, plan or a key fact changed):
 <compact-scratchpad>
-...pad text, at most 2,768 characters...
+...pad text, at most CONTEXT_SCRATCHPAD_MAX_CHARS (2,768) characters...
 </compact-scratchpad>
 [smarter-compact: session ...] ...
 ```

@@ -80,6 +80,15 @@ test("OpenCode 2: stateDir option reaches registration, /compact flag and the MC
   assert.equal(mcp[0].config.environment.SMARTER_COMPACT_STATE_DIR, state);
 });
 
+test("OpenCode 2: the scratchpad cap reaches the MCP server when set", async () => {
+  for (const cap of [undefined, "12000"]) {
+    const home = isolate({ SMARTER_COMPACT_AUTO_PROXY: "0", ...(cap ? { CONTEXT_SCRATCHPAD_MAX_CHARS: cap } : {}) });
+    const { ctx, mcp } = fakeCtx(home);
+    (await setup(ctx, {}))();
+    assert.equal(mcp[0].config.environment.CONTEXT_SCRATCHPAD_MAX_CHARS, cap);
+  }
+});
+
 test("OpenCode 2: proxyPort option is the port auto-start probes, over the environment", async () => {
   const probes = [];
   const probe = http.createServer((req, res) => { probes.push(req.url); res.end("ok"); });

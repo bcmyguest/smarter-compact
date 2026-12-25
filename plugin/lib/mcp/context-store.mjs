@@ -15,7 +15,9 @@ import { withProxyEnvSecrets } from "../brand.mjs";
 import { embeddingEndpoint, queryText } from "../local-embedding.mjs";
 import { FORGET_MIN_CHARS, FORGOTTEN, forgetText } from "../forget.mjs";
 import { contextStoreEnvFromConfig } from "../context-config.mjs";
-import { contextRoot as hookContextRoot, sanitizeSessionId as hookSanitizeSessionId } from "../context-store.mjs";
+import {
+  SCRATCHPAD_MAX_CHARS, contextRoot as hookContextRoot, sanitizeSessionId as hookSanitizeSessionId, scratchpadMaxChars,
+} from "../context-store.mjs";
 import {
   DB_SUFFIX, EVENT_WINDOW_HOURS, SCHEMA_VERSION, fetchEmbeddings, maybeSweepContextStore, nearest, proxyCodeVersion,
   recordToolCall, sqlite, storeSettings, summarizeEvents, vectorCounts,
@@ -49,8 +51,8 @@ const SQL_CELL_MAX_CHARS = 2000;
 const SQL_RESULT_MAX_CHARS = 30_000;
 const SQL_MAX_CHARS = 10_000;
 const STATUS_MAX_HOURS = 24 * 30;
-// CONTEXT_SCRATCHPAD: the pad's cap; the proxy injects at most this much (SCRATCHPAD_MAX_CHARS in core.py).
-export const SCRATCHPAD_MAX_CHARS = 2768;
+// CONTEXT_SCRATCHPAD: the pad's default cap; the proxy injects at most the cap (CONTEXT_SCRATCHPAD_MAX_CHARS).
+export { SCRATCHPAD_MAX_CHARS };
 const SCRATCHPAD_COMMANDS = ["view", "update", "create", "str_replace", "insert"];
 // The pad's seven sections, in render order; all but unproven are the names ai-collab's session pad writes (lib/pad.ts).
 export const SCRATCHPAD_SECTIONS = ["objective", "facts", "changes", "verification", "unproven", "dead_ends", "remaining_plan"];
@@ -59,8 +61,9 @@ const SCRATCHPAD_HEADINGS = {
   objective: "Objective", facts: "Facts and decisions", changes: "Changes",
   verification: "Verification", unproven: "Unproven", dead_ends: "Dead ends", remaining_plan: "Remaining plan",
 };
-// One section's cap on a written value; the caps sum to 2,650, and the headings and blank lines add 118: SCRATCHPAD_MAX_CHARS holds a pad full in every section.
+// One section's default cap on a written value; the caps sum to 2,650, and the headings and blank lines add 118: SCRATCHPAD_MAX_CHARS holds a pad full in every section.
 const SCRATCHPAD_SECTION_MAX = { objective: 300, facts: 600, changes: 400, verification: 400, unproven: 300, dead_ends: 300, remaining_plan: 350 };
+const SCRATCHPAD_SECTION_SUM = Object.values(SCRATCHPAD_SECTION_MAX).reduce((a, b) => a + b);
 // What each section holds; the tool schema and the nudge teach the same list.
 const SCRATCHPAD_GLOSS = {
   objective: "the goal and how it is checked",
@@ -219,7 +222,15 @@ export const CONTEXT_STORE_MCP_TOOLS = [
 
 export const CONTEXT_STORE_TOOL_NAMES = new Set(CONTEXT_STORE_MCP_TOOLS.map((t) => t.name));
 
-export const SCRATCHPAD_MCP_TOOL = {
+/** Each section's cap under a pad cap of max characters: the default caps in proportion, headings left out. */
+function sectionCaps(max) {
+  const room = max - (SCRATCHPAD_MAX_CHARS - SCRATCHPAD_SECTION_SUM);
+  return Object.fromEntries(Object.entries(SCRATCHPAD_SECTION_MAX)
+    .map(([key, cap]) => [key, Math.floor((cap * room) / SCRATCHPAD_SECTION_SUM)]));
+}
+
+/** The scratchpad tool as listed under a pad cap of max characters. */
+const scratchpadTool = (max, caps = sectionCaps(max)) => ({
   name: "smart_compact_scratchpad",
   title: "Task scratchpad that survives context trims",
   description:
@@ -230,8 +241,8 @@ export const SCRATCHPAD_MCP_TOOL = {
     + "omitted one keeps its value, an empty string clears it); create replaces the whole pad with file_text or "
     + "with the sections you pass; view returns numbered lines; str_replace needs old_str to occur exactly once; "
     + "insert adds insert_text after line insert_line (0 = top). At most "
-    + `${SCRATCHPAD_MAX_CHARS} characters in all; per section: `
-    + SCRATCHPAD_SECTIONS.map((key) => `${key} ${SCRATCHPAD_SECTION_MAX[key]}`).join(", ") + ".",
+    + `${max} characters in all; per section: `
+    + SCRATCHPAD_SECTIONS.map((key) => `${key} ${caps[key]}`).join(", ") + ".",
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   inputSchema: {
     type: "object",
@@ -241,7 +252,7 @@ export const SCRATCHPAD_MCP_TOOL = {
       file_text: { type: "string", description: "create: the pad's full text; free text without section headings reads as the facts section" },
       ...Object.fromEntries(SCRATCHPAD_SECTIONS.map((key) => [key, {
         type: "string",
-        description: `${key}: ${SCRATCHPAD_GLOSS[key]}; at most ${SCRATCHPAD_SECTION_MAX[key]} characters`,
+        description: `${key}: ${SCRATCHPAD_GLOSS[key]}; at most ${caps[key]} characters`,
       }])),
       old_str: { type: "string", description: "str_replace: text that occurs exactly once in the pad" },
       new_str: { type: "string", description: "str_replace: its replacement (default empty)" },
@@ -251,7 +262,9 @@ export const SCRATCHPAD_MCP_TOOL = {
     required: ["session_id", "command"],
     additionalProperties: false,
   },
-};
+});
+
+export const SCRATCHPAD_MCP_TOOL = scratchpadTool(SCRATCHPAD_MAX_CHARS);
 
 /** True unless CONTEXT_SCRATCHPAD is off (default on), with the proxy's flag spelling. */
 export function scratchpadEnabled(env = process.env) {
@@ -260,7 +273,7 @@ export function scratchpadEnabled(env = process.env) {
 
 /** The tools this server lists: the scratchpad only with CONTEXT_SCRATCHPAD on, so other tool lists stay unchanged. */
 export function contextStoreTools(env = process.env) {
-  return scratchpadEnabled(env) ? [...CONTEXT_STORE_MCP_TOOLS, SCRATCHPAD_MCP_TOOL] : CONTEXT_STORE_MCP_TOOLS;
+  return scratchpadEnabled(env) ? [...CONTEXT_STORE_MCP_TOOLS, scratchpadTool(scratchpadMaxChars(env))] : CONTEXT_STORE_MCP_TOOLS;
 }
 
 /** `$SMARTER_COMPACT_STATE_DIR/context` (trimmed), read at call time; same resolver as the hooks. */
@@ -832,22 +845,23 @@ function renderPad(sections) {
 }
 
 /** The section fields an argument set carries, each trimmed and within its cap; an omitted key is absent, "" clears. */
-function sectionUpdates(args, command) {
+function sectionUpdates(args, command, caps) {
   const out = {};
   for (const key of SCRATCHPAD_SECTIONS) {
     if (args[key] === undefined) continue;
     if (typeof args[key] !== "string") throw new Error(`${command} needs ${key} (a string)`);
     const body = args[key].trim();
-    if (body.length > SCRATCHPAD_SECTION_MAX[key]) {
-      throw new Error(`${key} would be ${body.length} characters, over its ${SCRATCHPAD_SECTION_MAX[key]} cap; unchanged`);
+    if (body.length > caps[key]) {
+      throw new Error(`${key} would be ${body.length} characters, over its ${caps[key]} cap; unchanged`);
     }
     out[key] = body;
   }
   return out;
 }
 
-/** smart_compact_scratchpad: view/update/create/str_replace/insert on the session's pad, capped at SCRATCHPAD_MAX_CHARS. */
+/** smart_compact_scratchpad: view/update/create/str_replace/insert on the session's pad, capped at CONTEXT_SCRATCHPAD_MAX_CHARS. */
 function scratchpad(args, env) {
+  const max = scratchpadMaxChars(env);
   const sid = sanitizeSessionId(args.session_id);
   const command = String(args.command ?? "");
   if (!SCRATCHPAD_COMMANDS.includes(command)) throw new Error(`command must be one of ${SCRATCHPAD_COMMANDS.join(", ")}`);
@@ -865,15 +879,15 @@ function scratchpad(args, env) {
   let next;
   if (command === "view") {
     const lines = text ? text.split("\n").map((line, i) => `${String(i + 1).padStart(6)}\t${line}`).join("\n") : "";
-    return { session_id: sid, chars: text.length, max_chars: SCRATCHPAD_MAX_CHARS, text: lines };
+    return { session_id: sid, chars: text.length, max_chars: max, text: lines };
   } else if (command === "create") {
-    const given = sectionUpdates(args, command);
+    const given = sectionUpdates(args, command, sectionCaps(max));
     if (Object.keys(given).length && typeof args.file_text === "string") {
       throw new Error("create takes file_text or section fields, not both");
     }
     next = Object.keys(given).length ? renderPad(given) : string("file_text");
   } else if (command === "update") {
-    const given = sectionUpdates(args, command);
+    const given = sectionUpdates(args, command, sectionCaps(max));
     if (!Object.keys(given).length) throw new Error(`update needs at least one of ${SCRATCHPAD_SECTIONS.join(", ")}`);
     next = renderPad({ ...parsePad(text), ...given });
   } else if (command === "str_replace") {
@@ -889,15 +903,15 @@ function scratchpad(args, env) {
     lines.splice(at, 0, insert);
     next = lines.join("\n");
   }
-  if (next.length > SCRATCHPAD_MAX_CHARS) {
-    throw new Error(`the pad would be ${next.length} characters, over the ${SCRATCHPAD_MAX_CHARS} cap (now ${text.length}); unchanged`);
+  if (next.length > max) {
+    throw new Error(`the pad would be ${next.length} characters, over the ${max} cap (now ${text.length}); unchanged`);
   }
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const temporary = path.join(path.dirname(file), `.${sid}.md.${process.pid}.tmp`);
   fs.writeFileSync(temporary, next, { mode: 0o600 });
   fs.renameSync(temporary, file);
   recordToolCall(contextRoot(env), { tool: SCRATCHPAD_MCP_TOOL.name, command, chars: next.length });
-  return { session_id: sid, command, chars: next.length, max_chars: SCRATCHPAD_MAX_CHARS };
+  return { session_id: sid, command, chars: next.length, max_chars: max };
 }
 
 /** The one line smart_compact_get prepends when the file a stored read came from is no longer what it was. */
