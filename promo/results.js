@@ -20,7 +20,7 @@ const OTHER_BAR = "#6c7086";
 
 // size: x and width of each column, positions and font sizes; grow(i) scales the bars only, so a paused frame shows no false number
 function resultsTable(size, grow = () => 1, shown = () => 1) {
-  const { cols, top, rowTop, rowH, label, num, head, note } = size;
+  const { cols, top, rowTop, rowH, label, num, head, note, mark: markSize = note } = size;
   const at = (x, y, style, text) => `<div style="position:absolute;left:${x}px;top:${y}px;white-space:nowrap;${style}">${text}</div>`;
   let html = "";
   TESTS.forEach((t, i) => {
@@ -37,7 +37,7 @@ function resultsTable(size, grow = () => 1, shown = () => 1) {
     COLUMNS.forEach((c, i) => {
       const v = r.cells[i], best = v === c.best(...RESULTS.map((o) => o.cells[i]));
       const text = c.money ? `$${v.toFixed(2)}` : String(v);
-      const mark = best ? `<span style="font-family:Inter,sans-serif;font-size:${note}px;font-weight:600;margin-left:8px;letter-spacing:0">best</span>` : "";
+      const mark = best ? `<span style="font-family:Inter,sans-serif;font-size:${markSize}px;font-weight:600;margin-left:8px;letter-spacing:0">best</span>` : "";
       html += at(cols[i][0], y + rowH * 0.12, `font-family:var(--mono);font-size:${num}px;font-weight:700;line-height:1.15;letter-spacing:-0.02em;color:${best ? "var(--good)" : "var(--ink)"};opacity:${shown(j)}`, text + mark);
       html += `<div style="position:absolute;left:${cols[i][0]}px;top:${y + rowH * 0.76}px;height:${rowH * 0.12}px;width:${cols[i][1] * (v / c.max) * g}px;border-radius:2px;background:${color}"></div>`;
     });
@@ -54,7 +54,7 @@ function resultsScene(u, still = false) {
   const caret = !still && Math.floor(u * 2.5) % 2 ? "▍" : "";
   return `
     ${brand("github.com/bcmyguest/smarter-compact")}
-    <div class="headline" style="top:96px;font-size:46px;opacity:${f(0)}"><em>288 of 288</em> recall questions right, at $0.22</div>
+    <div class="headline" style="top:96px;font-size:44px;white-space:nowrap;opacity:${f(0)}"><em>288 of 288</em> recall questions right, at $0.22 a session</div>
     ${resultsTable(WIDE, (j) => ease(seg(u, 0.7 + j * 0.35, 1.5 + j * 0.35)), (j) => f(0.4 + j * 0.35))}
     <div class="install" style="top:500px;opacity:${f(2.8, 0.3)}"><span class="p">$</span>${typed}<span style="position:absolute;color:var(--good)">${caret}</span></div>
     <div class="foot" style="opacity:${f(2.0)}">${LIMITS} ${EARLY_STOP}</div>`;

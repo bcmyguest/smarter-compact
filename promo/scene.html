@@ -149,17 +149,17 @@ function heroScene() {
     <div style="position:absolute;left:640px;top:136px;font-size:21px;font-weight:700">Right answers of 288, and cost a session
       <div style="font-size:15px;font-weight:500;color:var(--muted);margin-top:4px">ContextBench recall questions, no file or shell tools</div></div>
     ${recallBars(640, 208, 504)}
-    <div style="position:absolute;left:640px;top:470px;width:504px;font-size:17px;line-height:1.45;color:var(--muted)"><b style="color:var(--ink)">Bug fixing, of 298:</b> Smarter Compact 286 at $0.21, Claude Code 288 at $0.82 (250K) and 262 at $0.17 (under 100K).</div>
+    <div style="position:absolute;left:640px;top:470px;width:504px;font-size:17px;line-height:1.45;color:var(--muted)"><b style="color:var(--ink)">Bug fixing, of 298:</b> Smarter Compact 286 at $0.21 a session, Claude Code 288 at $0.82 (250K), 262 at $0.17 (under 100K).</div>
     <div class="install" style="top:500px"><span class="p">$</span>npm install -g smarter-compact</div>
     <div class="foot">${LIMITS} ${EARLY_STOP}</div>`;
 }
-const SOCIAL = { cols: [[326, 190], [554, 130], [772, 190], [1054, 130]], top: 192, rowTop: 306, rowH: 82, label: 27, num: 42, head: 28, note: 18 };
+const SOCIAL = { cols: [[326, 190], [554, 130], [772, 190], [1054, 130]], top: 166, rowTop: 282, rowH: 80, label: 27, num: 42, head: 28, note: 21, mark: 18 };
 function socialScene() {
   return `
     ${brand("Claude Code · Codex · OpenCode · Pi")}
-    <div class="headline" style="top:94px;font-size:66px;width:1200px"><em>288 of 288</em> recall questions right</div>
+    <div class="headline" style="top:84px;font-size:62px;width:1200px"><em>288 of 288</em> recall questions right</div>
     ${resultsTable(SOCIAL)}
-    <div class="foot" style="font-size:16px;bottom:22px">${LIMITS} ${EARLY_STOP}</div>`;
+    <div class="foot" style="font-size:19px;bottom:26px">${LIMITS} ${EARLY_STOP}</div>`;
 }
 
 window.DURATION = T_PITCH + T_END;

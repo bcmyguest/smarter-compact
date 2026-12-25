@@ -32,7 +32,7 @@ Keep `smarter-compact-demo.mp4` (the diagram and the table, no terminal) for X a
 >
 > I compared it with Claude Code's own compaction on Haiku 5.5. Cost is per session, at list price:
 >
-> | | Recall questions (288) | Bug fixing (298 bugs) |
+> | | Recall questions (288), cost a session | Bug fixing (298 bugs), cost a session |
 > | --- | --- | --- |
 > | Smarter Compact 0.15.0 | 288 at $0.22 | 286 at $0.21 |
 > | Claude Code, 250K window | 89 at $1.01 | 288 at $0.82 |
@@ -43,6 +43,7 @@ Keep `smarter-compact-demo.mp4` (the diagram and the table, no terminal) for X a
 > - In the recall test (ContextBench tasks) the agents had no file or shell tools. When they had them in a pilot, every setup got everything right, because an agent can just save things to a file.
 > - Claude Code won some of these. Under 100K it was cheaper in both tests, and with 250K it fixed 2 more bugs.
 > - One of the under-100K bug sessions quit early with 27 bugs open. Without that task the two are about even on bugs (250 for mine, 252 for Claude Code, of 261), and Claude Code is still a bit cheaper.
+> - One of my bug sessions broke 2 tests that passed before. No Claude Code session in this comparison did.
 > - I set both Claude Code windows for the test. By default it compacts Haiku 5.5 near 400K, which I didn't run on the recall test.
 > - It's one model and one session per task, so a few bugs or cents could be luck.
 >
@@ -63,17 +64,17 @@ Keep `smarter-compact-demo.mp4` (the diagram and the table, no terminal) for X a
 ## Replies to have ready
 
 - **"Isn't this just RAG over the transcript?"** The search part is close to that. The difference is what stays in the prompt: the task, the agent's own notes and the latest step. It can also run SQL over the old messages, so "how many timeouts" is a `count(*)`.
-- **"Why not Claude Code's /compact?"** That swaps the history for a summary. Here the agent writes the notes itself, and the old messages stay on disk word for word, so it can look up what the notes missed.
-- **"Is it cheaper?"** Than a 250K window, yes: $0.21 against $0.82 on bug fixing. Than Claude Code held under 100K, no: that was $0.17.
-- **"Why 250K and not the default?"** I wanted it to compact during the test. The default is near 400K for Haiku 5.5. On the four bug-fixing tasks I ran with the default, it never compacted: it fixed 146 of 148 at $1.43, and mine fixed 141 at $0.20.
+- **"Why not Claude Code's /compact?"** That swaps the history for a summary. Here the agent writes the notes itself, and the old messages stay on disk word for word, so it can look up what the notes missed. To be fair, when Claude Code has file or shell tools it can search its own saved transcript too, and it did in one of my trials.
+- **"Is it cheaper?"** Than a 250K window, yes: $0.21 a session against $0.82 on bug fixing. Than Claude Code held under 100K, no: that was $0.17.
+- **"Why 250K and not the default?"** I wanted it to compact during the test. Even so, 2 of the 12 recall sessions with the 250K window never filled up enough to compact; they gave 25 of its 89 right answers. The default is near 400K for Haiku 5.5. On the four bug-fixing tasks I ran with the default, it never compacted: it fixed 146 of 148 at $1.43 a session, and mine fixed 141 at $0.20.
 - **"Does it slow things down?"** A bit on bug fixing: 8.8 minutes a session, against 7.0 with a 250K window and 7.8 under 100K. On the recall test it was 3.6 minutes against 4.3 and 3.9.
 - **"What if the agent doesn't write the notes?"** Then the older turns get trimmed instead, with a note that says how to search for them.
 - **"Does my data go anywhere new?"** The store is local and the plugin has no API key of its own. Your requests still go to your model provider, through a proxy on your machine.
 
 ## Numbers that are safe to say
 
-- Recall (ContextBench tasks): 288 of 288 at $0.22, against 89 at $1.01 (250K window) and 14 at $0.18 (under 100K). 12 sessions per setup. Always add: no file or shell tools.
-- Bug fixing: 286 of 298 at $0.21, against 288 at $0.82 (250K window) and 262 at $0.17 (under 100K). Eight sessions per setup.
+- Recall (ContextBench tasks): 288 of 288 at $0.22 a session, against 89 at $1.01 (250K window) and 14 at $0.18 (under 100K). 12 sessions per setup. $0.22 is the mean per session, not the price of all 288 answers (about $2.68 in total). Always add: no file or shell tools.
+- Bug fixing: 286 of 298 at $0.21 a session, against 288 at $0.82 (250K window) and 262 at $0.17 (under 100K). Eight sessions per setup. One Smarter Compact session broke 2 tests that passed before; no Claude Code session did.
 - "75% less than a 250K window, for about as many bugs fixed" is for bug fixing only.
 - Under 100K, always add that one session stopped early with 27 bugs open. On the other seven tasks: 250 against 252 of 261 bugs, $0.21 against $0.19.
 - Always say Haiku 5.5, one session per task, and that 250K was set for the test.
