@@ -168,6 +168,7 @@ def results_in(view):
 
 class MaskObservationsTests(Base):
     def mask(self, msgs, sid="sid-1", **kw):
+        kw.setdefault("clear_keep_results", 0)  # masking acts only where clearing is off
         return self.run_req(anth_request(copy.deepcopy(msgs), sid=sid), mask_observations=True, **kw)["messages"]
 
     def test_off_keeps_results(self):

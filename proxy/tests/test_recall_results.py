@@ -129,7 +129,7 @@ class RecallResultsTests(unittest.TestCase):
         sessions = Path(self.tmp.name) / "context" / "sessions"
         sessions.mkdir(parents=True, exist_ok=True)
         (sessions / f"{SID}.force").write_text("")
-        out = self.send(msgs, CONTEXT_CLEAR_KEEP_RESULTS="1")
+        out = self.send(msgs, CONTEXT_CLEAR_KEEP_RESULTS="1", CONTEXT_CLEAR_FILL="0")
         cleared = [result_text(m) for m in out if m["role"] == "user" and isinstance(m["content"], list)
                    and m["content"] and m["content"][0].get("type") == "tool_result"
                    and m["content"][0]["tool_use_id"] == "toolu_1"]

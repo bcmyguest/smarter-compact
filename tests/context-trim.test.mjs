@@ -265,7 +265,7 @@ const resultsOf = (view) => Object.fromEntries(view.flatMap((m) => m.content.fil
   .map((p) => [p.id, p.result.value])));
 
 async function clearRun(home, messages, trimAt, keep = "2") {
-  const settings = trimSettings({ CONTEXT_TRIM_AT_TOKENS: String(trimAt), CONTEXT_CLEAR_KEEP_RESULTS: keep,
+  const settings = trimSettings({ CONTEXT_TRIM_AT_TOKENS: String(trimAt), CONTEXT_CLEAR_KEEP_RESULTS: keep, CONTEXT_CLEAR_FILL: "0",
     CONTEXT_TRIM_TO_TOKENS: String(Math.ceil(0.3 * trimAt)), CONTEXT_CHARS_PER_TOKEN: "1", CONTEXT_COMPRESS_OVER_TOKENS: "0",
     CONTEXT_STANDING_INSTRUCTION: "0", CONTEXT_PROGRESS_NOTE: "0", CONTEXT_MASK_OBSERVATIONS: "0", CONTEXT_TRIM_MIN_GAIN_TOKENS: "0", SMARTER_COMPACT_STATE_DIR: home }, home);
   return trimContext({ sessionID: SID, messages: structuredClone(messages) }, settings);
@@ -389,10 +389,10 @@ function inFlightTurn(pad = "", steps = STEPS) {
   return messages;
 }
 
-/** Trim at 1 token with env on top of the test defaults; omitted CONTEXT_* keys keep their real defaults. */
+/** Trim at 1 token with env on top of the test defaults, clearing off; other omitted CONTEXT_* keys keep their real defaults. */
 async function expRun(home, messages, env = {}, sid = SID) {
   const settings = trimSettings({ CONTEXT_TRIM_AT_TOKENS: "1", CONTEXT_TRIM_TO_TOKENS: "1", CONTEXT_CHARS_PER_TOKEN: "1",
-    CONTEXT_COMPRESS_OVER_TOKENS: "0", CONTEXT_STANDING_INSTRUCTION: "0",
+    CONTEXT_COMPRESS_OVER_TOKENS: "0", CONTEXT_STANDING_INSTRUCTION: "0", CONTEXT_CLEAR_KEEP_RESULTS: "0",
     CONTEXT_TRIM_MIN_GAIN_TOKENS: "0", SMARTER_COMPACT_STATE_DIR: home, ...env }, home);
   return trimContext({ sessionID: sid, messages: structuredClone(messages) }, settings);
 }
@@ -443,7 +443,7 @@ test("prose strip removes tool pairs before the latest run, merging same-role ne
   assert.match(dbRows(home, "in_context = 0 AND kind = 'tool_use'").map((r) => r.text).join(" "), /make build/);
 }));
 
-test("masking runs under default settings: results masked, calls kept", withHome(async (home) => {
+test("masking runs by default where clearing is off: results masked, calls kept", withHome(async (home) => {
   const messages = inFlightTurn(LONG);
   const view = await expRun(home, messages);
   const off = await expRun(home, messages, OFF, "other");
@@ -564,7 +564,7 @@ const stringsOf = (v) => (typeof v === "string" ? [v] : Array.isArray(v) ? v.fla
 const SETTLE = 0.5;
 
 async function inputsRun(home, messages, env = {}, sid = SID) {
-  const settings = trimSettings({ CONTEXT_TRIM_AT_TOKENS: String(requestChars(messages)), CONTEXT_CLEAR_KEEP_RESULTS: "2",
+  const settings = trimSettings({ CONTEXT_TRIM_AT_TOKENS: String(requestChars(messages)), CONTEXT_CLEAR_KEEP_RESULTS: "2", CONTEXT_CLEAR_FILL: "0",
     CONTEXT_TRIM_TO_TOKENS: String(Math.floor(SETTLE * requestChars(messages))), CONTEXT_CHARS_PER_TOKEN: "1",
     CONTEXT_COMPRESS_OVER_TOKENS: "0", CONTEXT_STANDING_INSTRUCTION: "0", CONTEXT_PROGRESS_NOTE: "0",
     CONTEXT_MASK_OBSERVATIONS: "0", CONTEXT_SCRATCHPAD: "0", SMARTER_COMPACT_STATE_DIR: home, ...env }, home);
@@ -870,7 +870,7 @@ test("the pointer stays when the earlier copy is later cleared or dropped", with
 
 test("an earlier copy not shown in full gets no pointer", withHome(async (home) => {
   const messages = dupTurns([DUP, DUP]);
-  const view = await dupRun(home, messages, { CONTEXT_CLEAR_KEEP_RESULTS: "1", CONTEXT_TRIM_AT_TOKENS: "1" });
+  const view = await dupRun(home, messages, { CONTEXT_CLEAR_KEEP_RESULTS: "1", CONTEXT_CLEAR_FILL: "0", CONTEXT_TRIM_AT_TOKENS: "1" });
   const results = resultsOf(view);
   assert.ok(!("p0" in results) || results.p0.startsWith(MASK_PREFIX));
   assert.equal(results.p1, DUP);

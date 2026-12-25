@@ -22,7 +22,7 @@ from . import ledger as ledger_mod
 from . import sessiondb
 from . import status as status_mod
 from . import ttl as ttl_mod
-from .adapters import NOTES_KEY, SHORT_TTL_SECONDS, AnthropicAdapter, UnsupportedCallType, adapter_for
+from .adapters import NOTES_KEY, SHORT_TTL_SECONDS, AnthropicAdapter, UnsupportedCallType, _plain_text, adapter_for
 from .compress import (
     DEDUP_MIN_CHARS,
     DEDUP_PREFIX,
@@ -63,6 +63,8 @@ STREAM_TAIL_BYTES = 65536
 # Tool exchanges a cut inside the in-flight turn always keeps; older ones stay while the request fits under
 # the trim target (trim_to_for, capped at the trim threshold).
 MIN_TAIL_STEPS = 3
+# Newest tool results a trim leaves whole however large they are.
+MIN_WHOLE_RESULTS = 2
 # Added to the system prompt of every request while trimming is on, before any trim. The tool NAMES come from
 # the request: a coding agent namespaces MCP tools by server (OpenCode `smarter-compact.smart_compact_search`,
 # Claude Code `mcp__smarter-compact__smart_compact_search`), and ordering the model to call a bare name it was never
@@ -743,13 +745,46 @@ def prev_reply_index(adapter, items, cut, first):
 
 
 def kept_indices(adapter, items, cut, gap=None, first=None):
-    """Indices the view keeps: pinned items, the first user turn, the reply before the cut turn, the cut turn, and
-    every later item except the in-turn gap [cut + 1, gap). Everything when cut is None."""
+    """Indices the view keeps: pinned items not in adapter.released, the first user turn, the reply before the cut
+    turn, the cut turn, and every later item except the in-turn gap [cut + 1, gap). Everything when cut is None."""
     if cut is None:
         return set(range(len(items)))
     head = {first, prev_reply_index(adapter, items, cut, first), cut}
-    return {j for j, x in enumerate(items)
-            if j in head or adapter.is_pinned(x) or (j > cut and (gap is None or j >= gap))}
+    return {j for j, x in enumerate(items) if j not in adapter.released
+            and (j in head or adapter.is_pinned(x) or (j > cut and (gap is None or j >= gap)))}
+
+
+def _system_bound(adapter, items, keep_tokens, ratio, bound=None):
+    """Index before which a trim releases client system messages: the newest keep_tokens of them stay, and always the
+    newest one. None when all fit; never before the current bound, so a released message stays out."""
+    size, newest = 0, None
+    for j in range(len(items) - 1, -1, -1):
+        if not adapter.is_pinned(items[j]):
+            continue
+        size += request_chars(items[j])
+        newest = j if newest is None else newest
+        if j != newest and size > keep_tokens * ratio:
+            return max(j + 1, bound or 0)
+    return bound
+
+
+def _released(adapter, items, bound):
+    """Indices of the pinned items before bound that came after the agent's first reply. The ones before it hold the
+    client's own setup (environment, tool list, project instructions) and always stay."""
+    start = next((j for j, x in enumerate(items) if adapter.is_assistant(x)), len(items))
+    return frozenset(j for j in range(start, min(bound or 0, len(items))) if adapter.is_pinned(items[j]))
+
+
+def _released_text(adapter, items):
+    """The text of adapter.released's items in order, each distinct text once."""
+    texts = (_plain_text(items[j].get("content"), ("text", "input_text")) for j in sorted(adapter.released))
+    return "\n\n".join(dict.fromkeys(t for t in texts if t))
+
+
+def released_note(bid):
+    """How to read back the client system messages a trim released."""
+    return (f"Older system messages (hook output, reminders) were moved out too; instructions in them still apply. "
+            f'smart_compact_get(id="{bid}") returns them.')
 
 
 def _droppable(adapter, items, cut, gap, first):
@@ -1069,6 +1104,23 @@ def _next_clear(adapter, items, keep_results, clear):
     return max(bounds) if bounds else None
 
 
+def _fit_clear(adapter, items, kept, clear, wanted, under):
+    """The oldest clear bound a trim can afford: under(bound) says whether the view then fits the trim target, so every
+    result that fits stays whole and the agent need not read it again. Never before `clear`; the MIN_WHOLE_RESULTS
+    newest stay whole even when they do not fit. `wanted` when no kept item holds a result."""
+    spots = [j for j in sorted(kept) if j >= (clear or 0) and adapter.result_ids(items[j]) - {None}]
+    if not spots or not hasattr(adapter, "masked_results"):
+        return wanted
+    lo, hi = 0, max(0, len(spots) - MIN_WHOLE_RESULTS)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if under(spots[mid]):
+            hi = mid
+        else:
+            lo = mid + 1
+    return spots[lo]
+
+
 def _prose_region(adapter, items, keep, bound, cut, mode=True):
     """Indices prose stripping (or masking) may touch: kept, unpinned, before bound, not the cut, and not the last
     such item (the message right before the latest run keeps its results, so no older assistant text merges into
@@ -1112,8 +1164,11 @@ def _locate_cut(adapter, items, thread):
 
 
 def region_mode(settings):
-    """What the trim does to tool pairs in the prose region: "mask", True (strip) or False; masking wins."""
-    return "mask" if settings.mask_observations else bool(settings.strip_prose)
+    """What the trim does to tool pairs in the prose region: "mask", True (strip) or False. Masking wins, but clearing
+    (CONTEXT_CLEAR_KEEP_RESULTS) decides which results stay whole, so with it on masking adds nothing."""
+    if settings.mask_observations:
+        return "mask" if settings.clear_keep_results <= 0 else False
+    return bool(settings.strip_prose)
 
 
 def _with_progress(adapter, items, cut, gap, first, settings, note):
@@ -1393,7 +1448,7 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
             return _reason_stripped(adapter, _deduped(adapter, items, decided), rbound)
 
         base = make_base(found)
-        cut, gap, strip, note, clear, keep, llo = None, None, None, None, None, (), None
+        cut, gap, strip, note, clear, keep, llo, system = None, None, None, None, None, (), None, None
         evicting = settings.eviction and hasattr(adapter, "masked_results") and hasattr(adapter, "tool_calls")
         nudge_at = None
         if thread and thread.get("nudge_fp"):
@@ -1421,6 +1476,9 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
                     clear = _locate(items, thread.get("clear"), thread["clear_fp"])
                 if settings.keep_errors > 0 and isinstance(thread.get("keep_errors"), list):
                     keep = tuple(thread["keep_errors"])
+                if settings.system_keep_tokens > 0 and thread.get("system_fp"):
+                    system = _locate(items, thread.get("system"), thread["system_fp"])
+                    adapter.released = _released(adapter, items, system)
                 if settings.ledger and thread.get("ledger_from_fp"):
                     llo = _locate(items, thread.get("ledger_from"), thread["ledger_from_fp"])
         # CONTEXT_KEEP_ERRORS: the error results the last trim exempted stay whole until the next trim.
@@ -1548,6 +1606,11 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
             # A target at or above the threshold could not land a trim under it, so the threshold caps it.
             target = min(settings.trim_to_for(request["model"]), trim_at)
             new_cut, new_gap = None, None
+            # CONTEXT_SYSTEM_KEEP_TOKENS: system messages piling up mid-conversation leave no room for recent work.
+            held, new_system = adapter.released, system
+            if settings.system_keep_tokens > 0:
+                new_system = _system_bound(adapter, items, settings.system_keep_tokens, ratio, system)
+                adapter.released = _released(adapter, items, new_system)
             anchor, anchor_gap = (cut, gap) if cut is not None else (first, None)
             # With `old`, stripping earlier reasoning settles a trim like clearing; a forced trim still drops turns.
             strips = old and not force and first is not None and _strips_more(
@@ -1574,13 +1637,24 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
                     new_gap = choose_gap(adapter, items, new_cut, after, first, fits)
                     if new_gap is None and new_cut == cut:
                         new_gap = gap
+            if new_cut is not None and settings.clear_keep_results > 0 and settings.clear_fill:
+                room = target if force else min(target, tokens - settings.trim_min_gain_tokens)
+                kept = kept_indices(adapter, items, new_cut, new_gap, first)
+
+                def under(bound):
+                    sizes = _trim_sizes(tadapter, base, new_cut, mode, bound, first, inputs, old)
+                    chars = base_chars + sum(sizes[j] for j in kept)
+                    return estimate_prompt_tokens(chars, state.get("usage"), root, ratio) < room
+
+                new_clear = _fit_clear(adapter, items, kept, clear, new_clear, under)
             dropped = len(_droppable(adapter, items, new_cut, new_gap, first)) if new_cut is not None else 0
             moved = bool(dropped) and (new_cut, new_gap) != (cut, gap)
             new_strip = strip_top(adapter, items, old)
             if new_cut is not None and not moved:
                 # A newer clear bound alone moves the trim when it masks a result the current bound left whole.
                 kept = kept_indices(adapter, items, new_cut, new_gap, first)
-                moved = _clears_more(tadapter, base, kept, clear, new_clear, first, inputs)
+                moved = len(adapter.released) > len(held) \
+                    or _clears_more(tadapter, base, kept, clear, new_clear, first, inputs)
                 if not moved and old:
                     # So does a strip bound that takes reasoning off a message the current view still sends.
                     moved = _strips_more(adapter, ritems, kept, cut, strip, new_strip)
@@ -1594,6 +1668,8 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
                     # A cut freeing fewer estimated tokens (pointer note not counted) waits for a bigger one.
                     freed = tokens - estimate_prompt_tokens(base_chars + _size(old, bare), state.get("usage"), root, ratio)
                     moved = freed >= gain
+            if not moved:
+                adapter.released = held
             if moved:
                 # The pointer counts every message absent from the view: dropped, or emptied by the strip.
                 dropped = len(items) - len(new_shown)
@@ -1617,6 +1693,10 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
                 else:
                     # Clearing alone drops no message: the note only says how to fetch a cleared result back.
                     note = f"[smarter-compact: session {sid}] {CLEARED_LEAD} {mask_text(sid, names)}"
+                gone = _released_text(adapter, items)
+                if gone:
+                    store.write_blob(blob_id(gone), gone)
+                    note = f"{note}\n{released_note(blob_id(gone))}"
                 pad = store.read_scratchpad(sid) if settings.scratchpad else ""
                 if pad:
                     note = f"{scratchpad_block(pad)}\n{note}"  # first, ahead of the recall instructions
@@ -1644,6 +1724,8 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
                 strip = new_strip
                 if strip < len(items):
                     threads[root].update(strip=strip, strip_fp=fingerprint(items[strip]))
+                if adapter.released and new_system < len(items):
+                    threads[root].update(system=new_system, system_fp=fingerprint(items[new_system]))
                 if new_clear is not None:
                     threads[root].update(clear=new_clear, clear_fp=fingerprint(items[new_clear]))
                 while len(threads) > MAX_THREADS:

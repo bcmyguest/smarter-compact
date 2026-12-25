@@ -75,6 +75,8 @@ DEFAULT_COLD_TRIM_SECONDS = 3600
 DEFAULT_COLD_TRIM_MIN_GAIN_TOKENS = 5000
 # A trim freeing less than this waits for a bigger one: each trim rewrites the prompt cache and the pointer note.
 DEFAULT_TRIM_MIN_GAIN_TOKENS = 15000
+# Newest client system messages (hook output, reminders) a trim keeps, in estimated tokens; older ones leave with the turns.
+DEFAULT_SYSTEM_KEEP_TOKENS = 8000
 
 
 def _int(env, name, default):
@@ -187,6 +189,10 @@ class Settings:
     strip_old_reasoning: bool = True
     # A trim that would free fewer estimated tokens than this is skipped; 0 is off (CONTEXT_TRIM_MIN_GAIN_TOKENS).
     trim_min_gain_tokens: int = DEFAULT_TRIM_MIN_GAIN_TOKENS
+    # A trim keeps more (or fewer) results than clear_keep_results whole: every one that fits the target (CONTEXT_CLEAR_FILL).
+    clear_fill: bool = True
+    # Mid-conversation system messages a trim keeps, newest first; 0 keeps every one (CONTEXT_SYSTEM_KEEP_TOKENS).
+    system_keep_tokens: int = DEFAULT_SYSTEM_KEEP_TOKENS
     # After an idle gap longer than the prompt cache lives, trim to the target below the threshold (CONTEXT_COLD_TRIM=1);
     # the lifetime comes from the request's cache_control, else cold_trim_seconds (CONTEXT_COLD_TRIM_SECONDS).
     cold_trim: bool = False
@@ -272,6 +278,8 @@ class Settings:
                                              DEFAULT_CLEAR_INPUTS_OVER_CHARS), 0),
             strip_old_reasoning=_flag(env, "CONTEXT_STRIP_OLD_REASONING", "1"),
             trim_min_gain_tokens=_int(env, "CONTEXT_TRIM_MIN_GAIN_TOKENS", DEFAULT_TRIM_MIN_GAIN_TOKENS),
+            clear_fill=_flag(env, "CONTEXT_CLEAR_FILL", "1"),
+            system_keep_tokens=max(_int(env, "CONTEXT_SYSTEM_KEEP_TOKENS", DEFAULT_SYSTEM_KEEP_TOKENS), 0),
             cold_trim=_flag(env, "CONTEXT_COLD_TRIM", "0"),
             cold_trim_seconds=_positive_int(env, "CONTEXT_COLD_TRIM_SECONDS", DEFAULT_COLD_TRIM_SECONDS),
             cold_trim_min_gain_tokens=max(_int(env, "CONTEXT_COLD_TRIM_MIN_GAIN_TOKENS",

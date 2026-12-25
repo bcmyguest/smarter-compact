@@ -229,6 +229,8 @@ export const DEFAULT_COLD_TRIM_SECONDS = 3600;
 export const DEFAULT_COLD_TRIM_MIN_GAIN_TOKENS = 5000;
 // A trim freeing less than this waits for a bigger one; settings.DEFAULT_TRIM_MIN_GAIN_TOKENS.
 export const DEFAULT_TRIM_MIN_GAIN_TOKENS = 15000;
+// Newest client system messages a trim keeps, in estimated tokens; settings.DEFAULT_SYSTEM_KEEP_TOKENS.
+export const DEFAULT_SYSTEM_KEEP_TOKENS = 8000;
 // An idle gap longer than Anthropic's default 5-minute cache lifetime (adapters.SHORT_TTL_SECONDS).
 const SHORT_TTL_SECONDS = 300;
 // Per thread root, the last request's arrival (epoch seconds) and idle gaps over 5 minutes; core.LAST_REQUEST_KEY.
@@ -300,6 +302,8 @@ export function trimSettings(env = process.env, home = env.HOME) {
     trimToTokens: positiveInt("CONTEXT_TRIM_TO_TOKENS", DEFAULT_TRIM_TO_TOKENS),
     trimToByModel: positiveInt("CONTEXT_TRIM_TO_TOKENS", null) === null,
     trimMinGainTokens: int("CONTEXT_TRIM_MIN_GAIN_TOKENS", DEFAULT_TRIM_MIN_GAIN_TOKENS),
+    clearFill: flag("CONTEXT_CLEAR_FILL", "1"),
+    systemKeepTokens: Math.max(int("CONTEXT_SYSTEM_KEEP_TOKENS", DEFAULT_SYSTEM_KEEP_TOKENS), 0),
     // After an idle gap over coldTrimSeconds the prompt cache is cold: trim to the target below the threshold too.
     coldTrim: flag("CONTEXT_COLD_TRIM", "0"),
     coldTrimSeconds: positiveInt("CONTEXT_COLD_TRIM_SECONDS", DEFAULT_COLD_TRIM_SECONDS),
@@ -710,6 +714,44 @@ function storeMessages(store, sid, settings, original, items, cut, view, ts, dep
 // Tool exchanges a cut inside the in-flight turn always keeps; older ones stay while the request fits under
 // the trim target (trimToFor, capped at the trim threshold).
 const MIN_TAIL_STEPS = 3;
+// Newest tool results a trim leaves whole however large they are.
+const MIN_WHOLE_RESULTS = 2;
+
+// Client system messages the current trim lets go; the proxy's adapter.released. Reset for each request's messages.
+const released = new WeakSet();
+
+/** Release the pinned messages before bound that came after the agent's first reply; returns them in order. Proxy _released. */
+function release(items, bound) {
+  for (const x of items) if (isPinned(x)) released.delete(x);
+  const start = items.findIndex((x) => x?.role === "assistant");
+  const gone = bound === null || start < 0 ? [] : items.slice(start, bound).filter(isPinned);
+  for (const x of gone) released.add(x);
+  return gone;
+}
+
+/** Index before which a trim releases client system messages: the newest keepTokens and the newest one stay. Proxy _system_bound. */
+function systemBound(items, keepTokens, ratio, bound) {
+  let size = 0;
+  let newest = null;
+  for (let j = items.length - 1; j >= 0; j--) {
+    if (!isPinned(items[j])) continue;
+    size += requestChars(items[j]);
+    newest ??= j;
+    if (j !== newest && size > keepTokens * ratio) return Math.max(j + 1, bound ?? 0);
+  }
+  return bound;
+}
+
+/** The text of the released messages in order, each distinct text once; proxy _released_text. */
+function releasedText(gone) {
+  const texts = gone.map(({ content }) => (typeof content === "string" ? content
+    : Array.isArray(content) ? content.filter((p) => p?.type === "text").map((p) => String(p.text ?? "")).join("\n") : ""));
+  return [...new Set(texts.filter(Boolean))].join("\n\n");
+}
+
+/** How to read back the client system messages a trim released; proxy released_note. */
+const releasedNote = (bid) => "Older system messages (hook output, reminders) were moved out too; instructions in them still "
+  + `apply. smart_compact_get(id="${bid}") returns them.`;
 
 /** Index of the agent reply just before the cut turn (kept with it, so the turn reads in context), or null. */
 function prevReplyIndex(items, cut, first) {
@@ -718,15 +760,15 @@ function prevReplyIndex(items, cut, first) {
 }
 
 /**
- * Indices the view keeps: pinned messages, the first user turn, the reply before the cut turn, the cut turn,
- * and every later message except the in-turn gap [cut + 1, gap). Everything when cut is null.
+ * Indices the view keeps: pinned messages not in `released`, the first user turn, the reply before the cut turn, the
+ * cut turn, and every later message except the in-turn gap [cut + 1, gap). Everything when cut is null.
  */
 export function keptIndices(items, cut, gap = null, first = null) {
   if (cut === null) return new Set(items.keys());
   const head = new Set([first, prevReplyIndex(items, cut, first), cut]);
   const keep = new Set();
   items.forEach((x, j) => {
-    if (head.has(j) || isPinned(x) || (j > cut && (gap === null || j >= gap))) keep.add(j);
+    if (!released.has(x) && (head.has(j) || isPinned(x) || (j > cut && (gap === null || j >= gap)))) keep.add(j);
   });
   return keep;
 }
@@ -946,6 +988,23 @@ function nextClear(items, keepResults, clear) {
   if (!(keepResults > 0)) return null;
   const bounds = [clear, clearBound(items, keepResults)].filter((b) => b !== null);
   return bounds.length ? Math.max(...bounds) : null;
+}
+
+/**
+ * The oldest clear bound a trim can afford: under(bound) says whether the view then fits the trim target, so every
+ * result that fits stays whole. Never before `clear`; the MIN_WHOLE_RESULTS newest stay whole. Proxy _fit_clear.
+ */
+function fitClear(items, kept, clear, wanted, under) {
+  const spots = [...kept].sort((a, b) => a - b).filter((j) => j >= (clear ?? 0) && resultIds(items[j]).size);
+  if (!spots.length) return wanted;
+  let lo = 0;
+  let hi = Math.max(0, spots.length - MIN_WHOLE_RESULTS);
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (under(spots[mid])) hi = mid;
+    else lo = mid + 1;
+  }
+  return spots[lo];
 }
 
 /** Whether bound next masks a result (or an input) of a kept message that bound old leaves whole. */
@@ -1519,7 +1578,9 @@ const EXIT_RE = /\bexit(?:ed with)?(?: code| status)?:? (-?\d+)/i;
 
 /** What a trim does to tool pairs in the prose region: "mask", true (strip) or false; masking wins. Proxy region_mode. */
 function regionMode(settings) {
-  return settings.maskObservations ? "mask" : Boolean(settings.stripProse);
+  // Clearing (CONTEXT_CLEAR_KEEP_RESULTS) decides which results stay whole, so with it on masking adds nothing.
+  if (settings.maskObservations) return settings.clearKeepResults > 0 ? false : "mask";
+  return Boolean(settings.stripProse);
 }
 
 /**
@@ -1954,6 +2015,8 @@ async function trimSession(request, settings, deps, { original, sid, store, item
     let clear = null;
     let exempt = null;
     let llo = null;
+    let system = null;
+    let gone = release(items, null);
     const nudgeAt = thread?.nudge_fp ? locate(items, thread.nudge_at, thread.nudge_fp) : null;
     // A thread holding only a scratchpad nudge or batched reasoning state has no cut to locate.
     if (thread && (thread.cut_fp || !SIDE_KEYS.some((k) => k in thread))) {
@@ -1973,6 +2036,10 @@ async function trimSession(request, settings, deps, { original, sid, store, item
         if (thread.clear_fp) clear = locate(items, thread.clear, thread.clear_fp);
         // CONTEXT_KEEP_ERRORS: the error results the last trim exempted stay whole until the next trim.
         if (settings.keepErrors > 0 && Array.isArray(thread.keep_errors) && thread.keep_errors.length) exempt = new Set(thread.keep_errors);
+        if (settings.systemKeepTokens > 0 && thread.system_fp) {
+          system = locate(items, thread.system, thread.system_fp);
+          gone = release(items, system);
+        }
         if (settings.ledger && thread.ledger_from_fp) llo = locate(items, thread.ledger_from, thread.ledger_from_fp);
       }
     }
@@ -2070,7 +2137,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
     const cold = coldTtl !== null && !force && gap0 > coldTtl
       && Math.min(trimToFor(settings, request.model), trimAt) < tokens && tokens < trimAt;
     if (force || tokens >= trimAt || cold) {
-      const nextClearAt = nextClear(items, settings.clearKeepResults, clear);
+      let nextClearAt = nextClear(items, settings.clearKeepResults, clear);
       // CONTEXT_KEEP_ERRORS: the trim exempts the newest error results the view still shows whole.
       const nextExempt = settings.keepErrors > 0 ? errorIds(items, settings.keepErrors, shown) : [];
       const tExempt = nextExempt.length ? new Set(nextExempt) : null;
@@ -2081,13 +2148,17 @@ async function trimSession(request, settings, deps, { original, sid, store, item
       const ritems = reasonStripped(items, rbound);
       // A target at or above the threshold could not land a trim under it, so the threshold caps it.
       const target = Math.min(trimToFor(settings, request.model), trimAt);
-      const under = (sizes, c, g) => {
+      const under = (sizes, c, g, room = target) => {
         let chars = baseChars;
         for (const j of keptIndices(items, c, g, first)) chars += sizes[j];
-        return estimatePromptTokens(chars, state.usage, root, ratio) < target;
+        return estimatePromptTokens(chars, state.usage, root, ratio) < room;
       };
       let next = null;
       let nextGap = null;
+      // CONTEXT_SYSTEM_KEEP_TOKENS: system messages piling up mid-conversation leave no room for recent work.
+      const held = gone.length;
+      const nextSystem = settings.systemKeepTokens > 0 ? systemBound(items, settings.systemKeepTokens, ratio, system) : system;
+      gone = release(items, nextSystem);
       const [anchor, anchorGap] = cut !== null ? [cut, gap] : [first, null];
       // With `old`, stripping earlier reasoning settles a trim like clearing; a forced trim still drops turns.
       const strips = old && !force && first !== null
@@ -2106,13 +2177,18 @@ async function trimSession(request, settings, deps, { original, sid, store, item
           if (nextGap === null && next === cut) nextGap = gap;
         }
       }
+      if (next !== null && settings.clearKeepResults > 0 && settings.clearFill) {
+        const room = force ? target : Math.min(target, tokens - (settings.trimMinGainTokens ?? 0));
+        nextClearAt = fitClear(items, keptIndices(items, next, nextGap, first), clear, nextClearAt,
+          (bound) => under(trimSizes(base, next, mode, bound, first, inputs, old, tExempt), next, nextGap, room));
+      }
       let dropped = next !== null ? droppable(items, next, nextGap, first).length : 0;
       let moved = dropped > 0 && (next !== cut || nextGap !== gap);
       const nextStrip = stripTop(items, old);
       if (next !== null && !moved) {
         // A newer clear bound alone moves the trim when it masks a result the current bound left whole.
         const kept = keptIndices(items, next, nextGap, first);
-        moved = clearsMore(base, kept, clear, nextClearAt, first, inputs, tExempt);
+        moved = gone.length > held || clearsMore(base, kept, clear, nextClearAt, first, inputs, tExempt);
         // So does a strip bound that takes reasoning off a message the current view still sends.
         if (!moved && old) moved = stripsMore(ritems, kept, cut, strip, nextStrip);
       }
@@ -2126,6 +2202,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
           moved = tokens - estimatePromptTokens(baseChars + sizeChars(old, bare), state.usage, root, ratio) >= gain;
         }
       }
+      if (!moved) release(items, system);
       if (moved) {
         const ts = utcNow(deps.now?.());
         // The pointer counts every message absent from the view: dropped, or emptied by the strip.
@@ -2146,6 +2223,11 @@ async function trimSession(request, settings, deps, { original, sid, store, item
           // Clearing alone drops no message: the note only says how to fetch a cleared result back.
           note = `[smarter-compact: session ${sid}] ${CLEARED_LEAD} ${maskText(sid, toolNames)}`;
         }
+        const goneText = releasedText(gone);
+        if (goneText) {
+          store.writeBlob(blobId(goneText), goneText);
+          note = `${note}\n${releasedNote(blobId(goneText))}`;
+        }
         const pad = settings.scratchpad ? store.readScratchpad(sid) : "";
         if (pad) note = `${scratchpadBlock(pad)}\n${note}`; // first, ahead of the recall instructions
         // CONTEXT_RECAP_RESTART: the crossing's trim orders the whole pad written now and arms the restart;
@@ -2162,6 +2244,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
         if (nextGap !== null) Object.assign(entry, { gap: nextGap, gap_fp: fingerprint(items[nextGap]) });
         strip = nextStrip;
         if (strip < items.length) Object.assign(entry, { strip, strip_fp: fingerprint(items[strip]) });
+        if (gone.length && nextSystem < items.length) Object.assign(entry, { system: nextSystem, system_fp: fingerprint(items[nextSystem]) });
         if (nextClearAt !== null) Object.assign(entry, { clear: nextClearAt, clear_fp: fingerprint(items[nextClearAt]) });
         threads.set(root, entry);
         while (threads.size > MAX_THREADS) threads.delete(threads.keys().next().value);
