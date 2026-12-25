@@ -11,7 +11,7 @@ Planned changes, in order. Each row is unbuilt until its PR lands. Work starts a
 | 5 | **Done.** A hook-only tier for Claude Code and Codex: no proxy; a `SessionStart` hook (matcher `compact`) returns the pad after the agent's own compaction, Claude Code's `PreCompact` hands the summarizer the pad as instructions (Codex's `PreCompact` ignores hook stdout, so Codex gets the pad return only), and search stays on MCP. Installed with `smarter-compact hooks install`. | The proxy needs LiteLLM `1.109.0` and Node 24 and breaks Claude Code Remote Control ([README](../README.md)). ai-collab can adopt this tier. | M |
 | 6 | **Done.** Freshness marks: when `smart_compact_get` returns an old tool result for a file that changed since, mark it stale. | MemTrace [2] re-checks memory against the current repo: +21.2 pass@1 on DeepSWE. | S–M |
 
-Later: a loop detector that resets a looping agent to a checkpoint with a short lessons note [3][4].
+Later (one cause of loops, trims that hid nearly every recent result, is [fixed](context-research.md#why-long-sessions-re-read-the-same-files-2026-12-24)): a loop detector that resets a looping agent to a checkpoint with a short lessons note [3][4].
 
 ## Sources
 

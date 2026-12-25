@@ -4,8 +4,8 @@ A trim can shrink the context without deleting turns. It replaces old tool outpu
 
 | Setting | Default | What a trim replaces |
 | --- | --- | --- |
-| `CONTEXT_CLEAR_KEEP_RESULTS` | `10` | Every tool result except the 10 newest, across the whole kept context |
-| `CONTEXT_MASK_OBSERVATIONS` | `1` | The tool results in the kept region before the latest run of tool calls, except the message right before that run |
+| `CONTEXT_CLEAR_KEEP_RESULTS` | `10` | Old tool results across the whole kept context; about the 10 newest stay, more or fewer as the trim target allows |
+| `CONTEXT_MASK_OBSERVATIONS` | `1` | Only with clearing off: the tool results in the kept region before the latest run of tool calls, except the message right before that run |
 | `CONTEXT_CLEAR_INPUTS_OVER_CHARS` | `2000` | Each string over this many characters in the input of a call whose result is cleared, masked or evicted; `0` off |
 
 A replaced result names its own blob:
@@ -20,11 +20,13 @@ A replaced result names its own blob:
 
 When a request reaches the trim threshold, the proxy first tries clearing alone. It keeps the current cut (or the first user turn, dropping nothing) and replaces every tool result older than the `N`-th newest. With `CONTEXT_STRIP_OLD_REASONING` on (the default), the same estimate also removes the thinking of every assistant message but the latest ([reasoning](context-store.md#signed-reasoning)). A trim with no result to clear still tries stripping alone. If the estimate then falls under the trim target `CONTEXT_TRIM_TO_TOKENS`, that is the whole trim. Its note then only says how to fetch a cleared result back, or, when only reasoning went, that every message is still there. Otherwise the proxy also drops the oldest turns down to the target, as a plain [trim](context-management.md) does. Requiring extra headroom below the threshold (`CONTEXT_CLEAR_FIT`) did not help ([context research](context-research.md)). The clear bound only moves forward, and later requests re-render it byte for byte, so the prompt cache stays warm between trims. `0` turns clearing off.
 
+`CONTEXT_CLEAR_FILL` (on by default) sets how many results stay from the room under the target: small results stay by the dozen, large ones by the handful, never fewer than 2. `0` keeps exactly `N`.
+
 ## Masking (`CONTEXT_MASK_OBSERVATIONS`)
 
 Masking applies to the turns a trim keeps. In the region before the latest run of tool calls, each tool result whose call is also in that region becomes the placeholder; the message right before the latest run keeps its results. Masking wins over `CONTEXT_STRIP_PROSE`, which would remove the calls as well. `0` turns it off.
 
-With clearing on, masking mostly touches results clearing has already replaced.
+Masking runs only with clearing off. Up to v0.13.0 it ran on top of clearing and hid all but the last 2 results, which made agents read the same files again ([research](context-research.md#why-long-sessions-re-read-the-same-files-2026-12-24)).
 
 ## Input clearing (`CONTEXT_CLEAR_INPUTS_OVER_CHARS`)
 

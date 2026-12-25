@@ -48,7 +48,7 @@ Sources 3 (legacy form), 4 and 5 cover clients Smarter Compact does not wire yet
 
 A trim keeps, in their original order:
 
-- pinned messages before the cut (Anthropic `system` messages, which Claude Code uses for its environment, model id and deferred-tool list; Chat and Responses `system` / `developer` messages; OpenCode 2 `system` messages). Pinned messages are not written to the store;
+- pinned messages before the cut (Anthropic `system` messages, which Claude Code uses for its environment, model id and deferred-tool list; Chat and Responses `system` / `developer` messages; OpenCode 2 `system` messages). Pinned messages are not written to the store. Those after the first reply stay only up to `CONTEXT_SYSTEM_KEEP_TOKENS` (8,000), newest first: a trim moves older ones into one blob, and its note gives the id;
 - the **first real user turn**, verbatim: Anthropic, the first `user` message that is not only `tool_result` blocks; Chat, the first `user` message; Responses, the first user `message` item; OpenCode 2, the first `user` message that is not only `tool-result` parts. It usually states the task, so every trim keeps it ahead of the pointer;
 - the **reply before the cut**: the agent message just before the cut turn, when it is a final reply (an assistant message with no tool calls; Responses, a `message` item), so the cut turn reads as an answer to it;
 - the cut turn, carrying the pointer note ([note placement](#note-placement));
@@ -376,7 +376,7 @@ The trim note (pointer, clearing-only, reasoning-strip, with the scratchpad bloc
 
 The test is the client's own mid-conversation system message: it shows the route accepts one (Claude 4.8+ and the 5 family take the role; older Claude models reject it, and LiteLLM's OpenAI-shaped path places or converts it itself). OpenCode 2 drops system messages on some provider paths, so the plugin never uses the role.
 
-A note is recorded state (trim state `note`, `nudge`, `ledger`), not client content: the client never stores it, the proxy renders it from that state on every request, so a note re-renders byte for byte until the next trim and is never written to `messages` rows. A note belongs to its anchor item: when a trim drops the anchor, the note goes with it, while client system messages stay pinned. A trim keeps only the newest ledger block and re-arms the nudge, as before. Tool-output placeholders (cleared, compressed, repeated-result and reuse pointers, input placeholders) replace the tool's own content and are never wrapped.
+A note is recorded state (trim state `note`, `nudge`, `ledger`), not client content: the client never stores it, the proxy renders it from that state on every request, so a note re-renders byte for byte until the next trim and is never written to `messages` rows. A note belongs to its anchor item: when a trim drops the anchor, the note goes with it, while client system messages stay pinned up to `CONTEXT_SYSTEM_KEEP_TOKENS`. A trim keeps only the newest ledger block and re-arms the nudge, as before. Tool-output placeholders (cleared, compressed, repeated-result and reuse pointers, input placeholders) replace the tool's own content and are never wrapped.
 
 Compressed tool result:
 

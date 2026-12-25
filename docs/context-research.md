@@ -567,6 +567,30 @@ Both failures stopped early, and both came after a trim. The ledger changed cost
    - **SWE-rebench** (`nebius/SWE-rebench`, 21k tasks, 7.5k prebuilt images, same schema, frontier ~64%, ~2.5M tokens per problem reported on its leaderboard) for volume and contamination control.
    - **Terminal-Bench 3.0/4.0** is the only family with published evidence of genuinely multi-hour sessions (8-hour timeouts, frontier ~34%), but it is Harbor-format with per-task verifiers, not instance-id/patch/F2P, so it needs a separate runner.
 
+## Why long sessions re-read the same files (2026-12-24)
+
+Long Claude Code sessions kept reading files they had already read. Two faults in v0.13.0 caused it.
+
+1. **Masking overrode "keep 10".** `CONTEXT_CLEAR_KEEP_RESULTS=10` promised the 10 newest results, but `CONTEXT_MASK_OBSERVATIONS=1`, also a default, masked everything before the last assistant message. Every trim left 2 readable results, with most of the target unused.
+2. **Client system messages never left.** Claude Code sends hook output and reminders as `system` messages. Each one stayed pinned, so the prompt grew past the target and trims came more often while freeing less.
+
+Now masking runs only with clearing off, a trim keeps as many recent results as fit under the target, and old system messages move to a blob.
+
+Replay of synthetic sessions of 4 to 400 steps at the Haiku defaults (trim at 95K, target 50K), counting whole results right after each trim:
+
+| Session | v0.13.0: whole results | Tokens after a trim | Trims | Now: whole results | Tokens after a trim | Trims |
+| --- | --- | --- | --- | --- | --- | --- |
+| 3,000-character results, a 1,500-character system message per step | 2 | 34K growing to 157K | 24 | 44 to 17 | 43K–53K | 11 |
+| 12,000-character results, same system messages | 2 | 17K growing to 162K | 95 | 11 to 10 | 40K–45K | 34 |
+
+Related papers, all from the last two months:
+
+- [Self-Induced Livelock in LLM Agent Harnesses](https://arxiv.org/abs/2612.29384) names this failure: compaction drops a file, reading it again triggers the next compaction. A session advances only if what always stays, the summary, the working set and one step of growth fit under the trigger. GPT-5-mini looped in 11 of 40 runs below that point and in none above it. Fault 2 raised what always stays; fault 1 shrank the working set.
+- [Wait… what was I doing?](https://arxiv.org/abs/2611.38421) keeps the agent's own words verbatim through compaction: 24 of 35 runs held their direction, against 12 and 13 of 35 for two summarizers. Our trims already keep them.
+- [Benchmarks Are Surprisingly Compaction-Friendly](https://arxiv.org/abs/2610.31778) found summaries drop process rules (35.9%) far more often than feature requests (6.2%). Short benchmark tasks hide this.
+
+The livelock paper also stops a session after three compactions without progress. We have not added that.
+
 ## More
 
 - [How it works](context-management.md) — trim pipeline
