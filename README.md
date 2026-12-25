@@ -14,7 +14,7 @@ The agent searches the store with `smart_compact_search`, `smart_compact_sql`, a
 
 **Learn more:** [How it works](https://bcmyguest.github.io/smarter-compact/context-management/) · [Benchmarks](https://bcmyguest.github.io/smarter-compact/benchmarks/) · [Context proxy & port](https://bcmyguest.github.io/smarter-compact/context-proxy/) · [Context store](https://bcmyguest.github.io/smarter-compact/context-store/) · [Roadmap](https://bcmyguest.github.io/smarter-compact/roadmap/)
 
-**Benchmarks:** On [ContextBench](https://github.com/RulinShao/ContextBench) tasks ([paper](https://arxiv.org/abs/2609.37725)) with Haiku 5.5, Smarter Compact answered 288 of 288 questions about earlier details. Claude Code's own compaction answered 89 with a 250K window, at 4.5 times the cost, and 14 when held under 100K. Agents had no file or shell tools there.
+**Benchmarks:** On [ContextBench](https://github.com/RulinShao/ContextBench) tasks ([paper](https://arxiv.org/abs/2609.37725)) with Haiku 5.5, Smarter Compact answered 288 of 288 questions about earlier details. Claude Code's own compaction answered 89 with a 250K window, at 4.5 times the cost, and 14 when held under 100K, where it was slightly cheaper ($0.18 a session against $0.22). Agents had no file or shell tools there. Both Claude Code windows were set for the test; its default compacts Haiku 5.5 near 400K tokens and was not run on these sessions.
 
 <p align="center">
 <picture>
@@ -23,7 +23,7 @@ The agent searches the store with `smart_compact_search`, `smart_compact_sql`, a
 </picture>
 </p>
 
-In long bug-fixing sessions, where everything stays in files, it fixed about as many bugs as Claude Code with a 250K window (286 against 288 of 298) for 75% less. Claude Code held under 100K costs less than Smarter Compact there: $0.17 a session against $0.21, or $0.19 against $0.21 without one Claude Code session that stopped early. [Tables, charts and limits](https://bcmyguest.github.io/smarter-compact/benchmarks/).
+In long bug-fixing sessions, where everything stays in files (eight tasks, one session each), it fixed about as many bugs as Claude Code with a 250K window (286 against 288 of 298) for 75% less. Claude Code held under 100K costs less than Smarter Compact there: $0.17 a session against $0.21, or $0.19 against $0.21 without one Claude Code session that stopped early. [Tables, charts and limits](https://bcmyguest.github.io/smarter-compact/benchmarks/).
 
 After a restart, a `[smarter-compact: …]` note opens the context and says how to search the older turns. If the agent writes no scratchpad, older turns are trimmed instead and a similar note marks the gap.
 

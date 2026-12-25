@@ -11,7 +11,7 @@ When a detail leaves the conversation, can the agent still find it? On [ContextB
 </picture>
 </p>
 
-Claude Haiku 5.5, 12 sessions per setup: four task sizes, three seeds each. Two of the 250K sessions never filled up enough to compact and gave 25 of its 89 right answers.
+Claude Haiku 5.5, 12 sessions per setup: four task sizes, three seeds each. Two of the 250K sessions never filled up enough to compact and gave 25 of its 89 right answers. Both Claude Code windows were set for this test. By default it compacts Haiku 5.5 near 400K tokens; that setting was not run here. In the [earlier runs below](#contextbench-against-keeping-everything-2026-10-30-and-2026-11-09), sessions that never compacted scored 1.00 on kv-store and 0.35 to 0.58 on the log tasks.
 
 **The agents had no file or shell tools.** With them, an agent can save values to a file, and in a pilot every setup then scored 1.0. The result covers details that exist only in the conversation, not everyday Claude Code use.
 
@@ -180,7 +180,7 @@ Two more setups ran only on the first four tasks:
 | Smarter Compact 0.13.0 | 141 of 148 | $1.99 |
 | **Smarter Compact, this version** | 141 of 148 | $0.20 |
 
-By default Claude Code compacts Haiku 5.5 [near 400K tokens](https://code.claude.com/docs/en/model-config.md#haiku-55-context-window-and-pricing). These sessions peaked below that, so it kept everything. With a 250K window it compacted once a session, near 215K.
+By default Claude Code compacts Haiku 5.5 [near 400K tokens](https://code.claude.com/docs/en/model-config.md#haiku-55-context-window-and-pricing). These sessions peaked below that, so it kept everything. With a 250K window it compacted once a session, near 216K.
 
 - **Claude Code held under 100K costs less.** Part of the gap is one session that stopped early with 27 bugs open. On the other seven tasks this version costs 12% more ($0.209 against $0.186) and fixed 250 bugs against 252.
 - **The extra cost is extra steps.** Every step sends the context again.
@@ -191,7 +191,7 @@ One model, one repository, one session per setup and task, so a few bugs or cent
 
 # Recap restart: recall, bug fixing and early instructions (2026-12-25)
 
-The numbers in this section are from the first build of the restart; the [top of the page](#head-to-head-with-claude-codes-compaction-2026-12-25) has the released one. The [recap restart](context-management.md#recap-restart) keeps the task, the agent's note, the user's words, pointers and the newest step. Three tests compared it with native compaction held under 100K and with the trim that was the default until now, all with Claude Haiku 5.5. The rules were written before the sessions ran. They compared the restart with native compaction, and it passed one test of three. **It is the default anyway** (`CONTEXT_RECAP_RESTART=0` turns it off), a decision made after the results: it did better than the old trim in two tests and as well on recall answers, where it costs more. Against native compaction it still costs more.
+The numbers in this table are from the first build of the restart; the [top of the page](#head-to-head-with-claude-codes-compaction-2026-12-25) has the released one. The [recap restart](context-management.md#recap-restart) keeps the task, the agent's note, the user's words, pointers and the newest step. Three tests compared it with native compaction held under 100K and with the trim that was the default until now, all with Claude Haiku 5.5. The rules were written before the sessions ran. They compared the restart with native compaction, and it passed one test of three. **It is the default anyway** (`CONTEXT_RECAP_RESTART=0` turns it off), a decision made after the results: it did better than the old trim in two tests and as well on recall answers, where it costs more. Against native compaction it still costs more.
 
 | Test | Native compaction | Old trim | Recap restart | Rule for the restart |
 |---|---|---|---|---|
