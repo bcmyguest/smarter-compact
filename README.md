@@ -4,10 +4,10 @@
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![GitHub](https://img.shields.io/badge/github-bcmyguest%2Fsmarter--compact-blue)](https://github.com/bcmyguest/smarter-compact)
 
-**Context management (smart compaction) for coding agents.** Long sessions keep small, cached prompts. Every message goes into a local SQLite session store. Once the prompt reaches your token limit, older turns leave it, and the next kept turn carries a pointer to them.
+**Context management (smart compaction) for coding agents.** Long sessions keep small, cached prompts. Every message goes into a local SQLite session store. At your token limit, the agent writes a scratchpad: what it found, what it changed, what is left. The context then restarts from the task, the scratchpad and the newest step. Older turns stay in the store.
 
 <p align="center">
-<img src="docs/media/smarter-compact-demo.gif" alt="How it works: the prompt fills, turns 1–4 move to the session store, a search pulls a line back. Then a Claude Code session: the agent reads three log files, edits code and runs tests; the prompt crosses 95k and Smarter Compact moves 31 messages to the session store (97k to 51k); later the agent answers a question about the trimmed logs with smart_compact_sql and smart_compact_get (illustrative session); then the benchmark savings chart, 85% average." width="720" />
+<img src="docs/media/smarter-compact-demo.gif" alt="How it works: the prompt fills to the token limit, the agent writes a scratchpad, the context restarts from it, turns 1–7 move to the session store, and a search pulls a line back. Then a Claude Code session: the agent reads three log files, edits code and runs tests; the context passes its 100k limit and Smarter Compact asks for the scratchpad; the agent writes its six sections; the context restarts, 102k to 29k tokens, with 60 messages moved out; later the agent answers a question about the older logs with smart_compact_sql and smart_compact_get (illustrative session, restart size from a real one); then the benchmark savings chart, 85% average." width="720" />
 </p>
 
 The agent searches the store with `smart_compact_search`, `smart_compact_sql`, and `smart_compact_get` when it needs a detail back. Ask it to forget something, such as a pasted key, and `smart_compact_forget` redacts it from the store without deleting the session. The cut stays put on later requests, so the prompt cache keeps hitting.
@@ -20,7 +20,7 @@ The agent searches the store with `smart_compact_search`, `smart_compact_sql`, a
 <img src="docs/media/contextbench-savings.png" alt="Average cost saving 85%: paired cost of Smarter Compact relative to keep everything, kv-store R4000 −86%, log-triage L1600 −68%, L6400 −90%, L12800 −94%; log-task score +0.46" width="720" />
 </p>
 
-Trimmed context is marked with a `[smarter-compact: …]` pointer.
+After a restart, a `[smarter-compact: …]` note opens the context and says how to search the older turns. If the agent writes no scratchpad, older turns are trimmed instead and a similar note marks the gap.
 
 You need Node 24 or newer (for `node:sqlite`). Agents that trim through the proxy also need **Docker** (recommended) or uv. With a running Docker daemon, `smarter-compact enable` pulls the pinned LiteLLM image and runs the proxy as the `smarter-compact-proxy` container with `--restart always`, so it comes back by itself after a reboot. Without Docker, it installs LiteLLM `1.109.0` with `uv tool install` and runs it as a background process that the next agent session restarts after a reboot. With neither, it stops and changes no agent config. `SMARTER_COMPACT_PROXY_RUNTIME=native` keeps the uv path even when Docker runs. `enable` also turns on semantic search with a small built-in embedding model that the proxy runs itself (bge-small-en-v1.5, downloaded once, ~135 MB), so recall works on paraphrases, not only exact words. No embedding server needed. The plugin has no API key of its own. Your agent keeps its own login.
 

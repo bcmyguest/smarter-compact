@@ -5,10 +5,10 @@ The scratchpad is a small notes file the agent keeps for its own task state. Eve
 <p align="center">
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="media/scratchpad-dark.gif" />
-<img src="media/scratchpad.gif" alt="Animation: the model context fills past nudge 0.75; a compact-scratchpad-nudge block attaches to the newest tool result; the agent calls smart_compact_scratchpad create and the pad fills with goal, status, decisions, facts and next step; at trim_at_tokens tool results 1 to 3 leave the context and the trim note shows the pad, labelled possibly stale, while the pad file stays and a copy is saved as sid.1.md; the nudge re-arms, the agent rewrites the next step with str_replace, and the next trim shows the updated pad and saves sid.2.md" width="720" />
+<img src="media/scratchpad.gif" alt="Animation: the model context fills past trim_at_tokens; a compact-recap-restart instruction attaches to the newest tool step; the agent calls smart_compact_scratchpad create and fills six sections: objective, facts and decisions, changes, verification, dead ends, remaining plan; tool steps 1 to 3 leave the context, a restart note shows the scratchpad with the user's words, files and tests, the newest step stays, and a copy is saved as sid.1.md; at the next crossing the agent rewrites the scratchpad, the context restarts again and sid.2.md is saved" width="720" />
 </picture>
 <br />
-<sub>The nudge prompts the agent to write its pad; every trim note carries the pad, and the pad file outlives each trim.</sub>
+<sub>At the threshold the agent writes its scratchpad and the context restarts from it; the file outlives each restart.</sub>
 </p>
 
 ## Nudge

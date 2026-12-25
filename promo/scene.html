@@ -195,7 +195,7 @@ function pitchScene(u, still = false) {
   const SLOT = 36, BOTTOM = 566, COLX = 690, COLW = 230;
   const slotTop = (k) => BOTTOM - (k + 1) * SLOT + 6;
   const ARR = (k) => 0.5 + k * 0.24;              // turn k arrives
-  const TRIM = 2.55, RECALL = 4.35;
+  const PAD = 2.5, TRIM = 3.05, RECALL = 4.35;     // pad written, context restarts, search
   const TH = slotTop(7) - 4;                     // limit sits above slot 7
   const flash = still ? 0 : Math.exp(-Math.max(0, u - TRIM) * 5) * (u >= TRIM ? 1 : 0);
   let blocks = "";
@@ -206,22 +206,23 @@ function pitchScene(u, still = false) {
     const a = f(ARR(k), 0.3);
     if (a <= 0) continue;
     let x = COLX, y = slotTop(k) - (1 - a) * 26, w = COLW, op = a;
-    if (k <= 4) {
-      const m = ease(seg(u, TRIM + (k - 1) * 0.08, TRIM + 0.6 + (k - 1) * 0.08));
+    if (k <= 7) {
+      const m = ease(seg(u, TRIM + (k - 1) * 0.05, TRIM + 0.6 + (k - 1) * 0.05));
       x = lerp(COLX, 990, m); y = lerp(y, 520 - (k - 1) * 34, m); w = lerp(COLW, 128, m);
     } else {
       const m = ease(seg(u, TRIM + 0.35, TRIM + 0.85));
-      y = lerp(y, slotTop(k - 3), m);
+      y = lerp(y, slotTop(2), m);
     }
     const glow = k === 2 ? Math.exp(-Math.max(0, u - RECALL) * 4) * (u >= RECALL ? 1 : 0) : 0;
-    blocks += block(x, y, w, `turn ${k}`, `background:${k <= 4 && u > TRIM ? "#2b3170" : "#262b57"};color:var(--ink);border:1px solid ${glow > 0.05 ? "var(--good)" : "var(--smart)"};box-shadow:0 0 ${20 * glow}px rgba(111,220,166,${0.6 * glow})`, op);
+    blocks += block(x, y, w, `turn ${k}`, `background:${k <= 7 && u > TRIM ? "#2b3170" : "#262b57"};color:var(--ink);border:1px solid ${glow > 0.05 ? "var(--good)" : "var(--smart)"};box-shadow:0 0 ${20 * glow}px rgba(111,220,166,${0.6 * glow})`, op);
   }
-  const ptr = f(TRIM + 0.6, 0.35);
-  if (ptr > 0) blocks += block(COLX, slotTop(1), COLW, "↳ turns 1–4 in store", "background:transparent;color:var(--smart);border:1px dashed var(--smart)", ptr);
+  // the agent writes its scratchpad on top, then it becomes the start of the new context
+  const pad = f(PAD, 0.3), padY = lerp(slotTop(9), slotTop(1), ease(seg(u, TRIM + 0.35, TRIM + 0.85)));
+  if (pad > 0) blocks += block(COLX, padY, COLW, "scratchpad · 6 sections", "background:#1b1f45;color:var(--smart);border:1px dashed var(--smart)", pad);
   // recall: a copy of turn 2's line flies back into the prompt
   const r = ease(seg(u, RECALL + 0.15, RECALL + 0.8));
   if (r > 0) {
-    const x = lerp(990, COLX, r), y = lerp(520 - 34, slotTop(6), r) - 50 * Math.sin(Math.PI * r);
+    const x = lerp(990, COLX, r), y = lerp(520 - 34, slotTop(3), r) - 50 * Math.sin(Math.PI * r);
     blocks += block(x, y, lerp(128, COLW, r), "turn 2 · line 412", "background:rgba(111,220,166,0.12);color:var(--good);border:1px solid var(--good)", 1);
   }
   const pill = f(RECALL - 0.45, 0.35);
@@ -236,8 +237,8 @@ function pitchScene(u, still = false) {
       <div class="hero-title" style="font-size:48px;opacity:${f(0)};transform:translateY(${(1 - f(0)) * 14}px)">Long agent sessions. <em>Small, cached prompts.</em></div>
       <div style="margin-top:26px">
         ${bullet(1, 0.7, "Every turn is saved <b style='color:var(--smart)'>verbatim</b> to a local SQLite store.")}
-        ${bullet(2, TRIM - 0.1, "Older turns leave the prompt, so it stays <b style='color:var(--smart)'>under your limit</b> and the cache keeps hitting.")}
-        ${bullet(3, RECALL - 0.5, "The agent <b style='color:var(--smart)'>searches and queries</b> its history when it needs a detail.")}
+        ${bullet(2, PAD - 0.1, "At your token limit the agent writes a <b style='color:var(--smart)'>scratchpad</b>, and the context <b style='color:var(--smart)'>restarts from it</b>.")}
+        ${bullet(3, RECALL - 0.5, "The agent <b style='color:var(--smart)'>searches and queries</b> older turns when it needs a detail.")}
       </div>
     </div>
     <div style="position:absolute;left:${COLX}px;top:104px;font-size:13px;font-weight:600;color:var(--muted);letter-spacing:0.08em;opacity:${f(0.3)}">PROMPT</div>

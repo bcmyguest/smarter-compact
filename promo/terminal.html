@@ -40,6 +40,9 @@
   .say b { color: var(--ink); }
   .trim { margin: 8px 0 2px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--smart); background: rgba(139,147,255,0.10); font-family: var(--mono); font-size: 14.5px; color: var(--ink); }
   .trim b { color: var(--smart); }
+  .trim.ask { border-style: dashed; background: transparent; }
+  .pad { font-family: var(--mono); font-size: 14px; line-height: 20px; color: #c9ccf2; background: #11142c; border-radius: 8px; padding: 8px 12px; margin: 4px 0 0 26px; height: 136px; white-space: pre; }
+  .pad span { display: inline-block; width: 150px; color: var(--smart); }
   .ptr { font-family: var(--mono); font-size: 12.5px; color: #6d74b8; padding: 2px 0 0 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .sql { font-family: var(--mono); font-size: 14px; line-height: 1.55; color: #c9ccf2; background: #11142c; border-radius: 8px; padding: 8px 12px; margin: 4px 0 0 26px; white-space: pre; }
   .sql .k { color: var(--smart); } .sql .s { color: var(--good); }
@@ -72,10 +75,10 @@ const seg = (t, a, b) => clamp((t - a) / (b - a));
 const lerp = (a, b, f) => a + (b - a) * f;
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-// Prompt size by time (k tokens). Trim at 95k, down to about half (CONTEXT_TRIM_TO_TOKENS, Haiku default 50000).
-const LIMIT = 95, TRIM_T = 8.35, STORED = 31;
-const CTX = [[0, 18], [1.8, 18], [2.1, 39], [2.6, 58], [3.1, 76], [3.6, 82], [4.4, 84], [6.9, 86], [7.3, 89], [7.7, 97],
-  [TRIM_T, 97], [TRIM_T + 0.6, 51], [9.6, 53], [12.6, 54], [13.4, 56], [14.2, 58], [15.2, 60]];
+// Prompt size by time (k tokens). The restart's 102k, 29k and 60 messages are a real session's (2026-12-25).
+const LIMIT = 100, FROM = 102, TO = 29, RESTART_T = 9.5, STORED = 60;
+const CTX = [[0, 18], [1.3, 18], [1.6, 41], [1.95, 62], [2.3, 82], [2.7, 89], [3.4, 91], [5.4, 94], [5.7, 97], [6.1, FROM],
+  [RESTART_T, FROM], [RESTART_T + 0.6, TO], [11.2, 30], [12.4, 31], [13.8, 33], [14.6, 35]];
 function ctxAt(t) {
   for (let i = 1; i < CTX.length; i++) if (t < CTX[i][0]) { const [a, va] = CTX[i - 1], [b, vb] = CTX[i]; return lerp(va, vb, ease((t - a) / (b - a))); }
   return CTX[CTX.length - 1][1];
@@ -83,28 +86,39 @@ function ctxAt(t) {
 
 // Script: [start, kind, payload, height px]
 const SID = "a41c";
+const PAD = [
+  ["objective", "fix the 502s in auth-svc"],
+  ["facts", "502s start 14:02 on Nov 4, after a deploy; db-pool capped at 10"],
+  ["changes", "config/db.yaml: pool 40 · src/db/pool.ts: retry with backoff"],
+  ["verification", "npm test: 214 passed"],
+  ["dead_ends", "none"],
+  ["remaining_plan", "report the fix to the user"],
+];
 const SCRIPT = [
-  [0.3, "prompt", "Find what's causing the 502s in auth-svc. The last 3 days of logs are in logs/.", 44, 1.3],
-  [1.8, "tool", ["Read", "logs/auth-svc-2026-11-03.log"], 24],
-  [2.3, "tool", ["Read", "logs/auth-svc-2026-11-04.log"], 24],
-  [2.8, "tool", ["Read", "logs/auth-svc-2026-11-05.log"], 24],
-  [3.3, "tool", ["Grep", '"502|timeout" logs/'], 24],
-  [3.9, "say", "The 502s start at <b>14:02 on Nov 4</b>, right after a deploy. auth-svc calls to db-pool time out after 30 s; the pool is capped at 10 connections.", 58],
-  [5.1, "prompt", "Raise the pool size, add a retry with backoff, and run the tests.", 44, 1.1],
-  [6.5, "tool", ["Edit", "config/db.yaml"], 24],
-  [6.9, "tool", ["Edit", "src/db/pool.ts"], 24],
-  [7.3, "tool", ["Bash", "npm test"], 24],
-  [7.75, "out", "✓ 214 passed", 22],
-  [TRIM_T, "trim", "", 46],
-  [TRIM_T + 0.5, "ptr", `[smarter-compact: continuing session ${SID}; ${STORED} earlier messages are NOT in your context. They were delivered to you and later removed to fit your context window …]`, 20],
-  [9.1, "say", "Tests pass. Pool raised to 40, with a jittered retry (3 attempts).", 34],
-  [10.2, "prompt", "How many auth-svc timeouts were there on Nov 4 before the deploy?", 44, 1.2],
-  [11.7, "tool", ["smart_compact_sql", ""], 24],
-  [11.9, "sql", "SELECT count(*) FROM lines\n WHERE text LIKE '2026-11-04T%' AND text < '2026-11-04T14:02'\n   AND text LIKE '%auth-svc%timeout%';", 76],
-  [13.0, "res", "→ 37", 22],
-  [13.4, "tool", ["smart_compact_get", "line 412"], 24],
-  [13.7, "res", "→ 2026-11-04T13:58:11Z ERROR auth-svc db-pool timeout after 30000ms (pool 10/10 busy)", 22],
-  [14.3, "say", "<b>37 timeouts</b> on Nov 4 before the 14:02 deploy, clustering whenever the pool hit 10/10 busy (e.g. 13:58:11). Counted from the stored log lines, which left the prompt three turns ago.", 58],
+  [0.2, "prompt", "Find what's causing the 502s in auth-svc. The last 3 days of logs are in logs/.", 44, 1.0],
+  [1.3, "tool", ["Read", "logs/auth-svc-2026-11-03.log"], 24],
+  [1.65, "tool", ["Read", "logs/auth-svc-2026-11-04.log"], 24],
+  [2.0, "tool", ["Read", "logs/auth-svc-2026-11-05.log"], 24],
+  [2.35, "tool", ["Grep", '"502|timeout" logs/'], 24],
+  [2.8, "say", "The 502s start at <b>14:02 on Nov 4</b>, right after a deploy. auth-svc calls to db-pool time out after 30 s; the pool is capped at 10 connections.", 58],
+  [4.0, "prompt", "Raise the pool size, add a retry with backoff, and run the tests.", 44, 0.9],
+  [5.1, "tool", ["Edit", "config/db.yaml"], 24],
+  [5.4, "tool", ["Edit", "src/db/pool.ts"], 24],
+  [5.7, "tool", ["Bash", "npm test"], 24],
+  [6.1, "out", "✓ 214 passed", 22],
+  [6.6, "ask", "", 46],
+  [7.4, "tool", ["smart_compact_scratchpad", "create"], 24],
+  [7.55, "pad", PAD, 142],
+  [RESTART_T, "restart", "", 46],
+  [RESTART_T + 0.5, "ptr", `[smarter-compact: session ${SID}] Your context restarted from your scratchpad: the task, this pad, any recorded lists after it and the newest turn are all that is in view …`, 20],
+  [10.4, "say", "Tests pass. Pool raised to 40, with a jittered retry (3 attempts).", 34],
+  [11.2, "prompt", "How many auth-svc timeouts were there on Nov 4 before the deploy?", 44, 1.0],
+  [12.4, "tool", ["smart_compact_sql", ""], 24],
+  [12.55, "sql", "SELECT count(*) FROM lines\n WHERE text LIKE '2026-11-04T%' AND text < '2026-11-04T14:02'\n   AND text LIKE '%auth-svc%timeout%';", 76],
+  [13.45, "res", "→ 37", 22],
+  [13.8, "tool", ["smart_compact_get", "line 412"], 24],
+  [14.05, "res", "→ 2026-11-04T13:58:11Z ERROR auth-svc db-pool timeout after 30000ms (pool 10/10 busy)", 22],
+  [14.55, "say", "<b>37 timeouts</b> on Nov 4 before the 14:02 deploy, clustering whenever the pool hit 10/10 busy (e.g. 13:58:11). Counted from the stored log lines, which left the context at the restart.", 58],
 ];
 const T_TERM = 17.4, T_END = 7.4;
 
@@ -129,10 +143,16 @@ function rowHtml(item, t) {
     const words = p.split(" "), n = Math.round(words.length * clamp(age / 0.9));
     return `<div class="say">${words.slice(0, n).join(" ")}</div>`;
   }
-  if (kind === "trim") {
+  const glow = `box-shadow:0 0 ${24 * Math.exp(-age * 2.5)}px var(--smart-glow)`;
+  if (kind === "ask") return `<div class="trim ask" style="${glow}"><b>✂ smarter-compact</b>  context at ${FROM}k, limit ${LIMIT}k · asks the agent to write its scratchpad</div>`;
+  if (kind === "pad") {
+    // reveal section by section
+    const n = Math.ceil(p.length * clamp(age / 1.3));
+    return `<div class="pad">${p.slice(0, n).map(([k, v]) => `<div><span>${k}</span>${esc(v)}</div>`).join("")}</div>`;
+  }
+  if (kind === "restart") {
     const f = easeOut(clamp(age / 0.6));
-    const from = 97, to = Math.round(lerp(97, 51, f)), moved = Math.round(STORED * f);
-    return `<div class="trim" style="box-shadow:0 0 ${24 * Math.exp(-age * 2.5)}px var(--smart-glow)"><b>✂ smarter-compact</b>  prompt ${from}k → ${to}k · ${moved} messages moved to sessions/${SID}.db, searchable</div>`;
+    return `<div class="trim" style="${glow}"><b>✂ restarted from the scratchpad</b>  ${FROM}k → ${age < 0.6 ? Math.round(ctxAt(t)) : TO}k tokens · ${Math.round(STORED * f)} messages moved out, searchable</div>`;
   }
   if (kind === "ptr") return `<div class="ptr">${esc(p)}</div>`;
   if (kind === "sql") {
@@ -154,7 +174,7 @@ function pitchScene(u, still = false) {
   const SLOT = 36, BOTTOM = 566, COLX = 690, COLW = 230;
   const slotTop = (k) => BOTTOM - (k + 1) * SLOT + 6;
   const ARR = (k) => 0.5 + k * 0.24;              // turn k arrives
-  const TRIM = 2.55, RECALL = 4.35;
+  const PAD = 2.5, TRIM = 3.05, RECALL = 4.35;     // pad written, context restarts, search
   const TH = slotTop(7) - 4;                     // limit sits above slot 7
   const flash = still ? 0 : Math.exp(-Math.max(0, u - TRIM) * 5) * (u >= TRIM ? 1 : 0);
   let blocks = "";
@@ -165,22 +185,23 @@ function pitchScene(u, still = false) {
     const a = f(ARR(k), 0.3);
     if (a <= 0) continue;
     let x = COLX, y = slotTop(k) - (1 - a) * 26, w = COLW, op = a;
-    if (k <= 4) {
-      const m = ease(seg(u, TRIM + (k - 1) * 0.08, TRIM + 0.6 + (k - 1) * 0.08));
+    if (k <= 7) {
+      const m = ease(seg(u, TRIM + (k - 1) * 0.05, TRIM + 0.6 + (k - 1) * 0.05));
       x = lerp(COLX, 990, m); y = lerp(y, 520 - (k - 1) * 34, m); w = lerp(COLW, 128, m);
     } else {
       const m = ease(seg(u, TRIM + 0.35, TRIM + 0.85));
-      y = lerp(y, slotTop(k - 3), m);
+      y = lerp(y, slotTop(2), m);
     }
     const glow = k === 2 ? Math.exp(-Math.max(0, u - RECALL) * 4) * (u >= RECALL ? 1 : 0) : 0;
-    blocks += block(x, y, w, `turn ${k}`, `background:${k <= 4 && u > TRIM ? "#2b3170" : "#262b57"};color:var(--ink);border:1px solid ${glow > 0.05 ? "var(--good)" : "var(--smart)"};box-shadow:0 0 ${20 * glow}px rgba(111,220,166,${0.6 * glow})`, op);
+    blocks += block(x, y, w, `turn ${k}`, `background:${k <= 7 && u > TRIM ? "#2b3170" : "#262b57"};color:var(--ink);border:1px solid ${glow > 0.05 ? "var(--good)" : "var(--smart)"};box-shadow:0 0 ${20 * glow}px rgba(111,220,166,${0.6 * glow})`, op);
   }
-  const ptr = f(TRIM + 0.6, 0.35);
-  if (ptr > 0) blocks += block(COLX, slotTop(1), COLW, "↳ turns 1–4 in store", "background:transparent;color:var(--smart);border:1px dashed var(--smart)", ptr);
+  // the agent writes its scratchpad on top, then it becomes the start of the new context
+  const pad = f(PAD, 0.3), padY = lerp(slotTop(9), slotTop(1), ease(seg(u, TRIM + 0.35, TRIM + 0.85)));
+  if (pad > 0) blocks += block(COLX, padY, COLW, "scratchpad · 6 sections", "background:#1b1f45;color:var(--smart);border:1px dashed var(--smart)", pad);
   // recall: a copy of turn 2's line flies back into the prompt
   const r = ease(seg(u, RECALL + 0.15, RECALL + 0.8));
   if (r > 0) {
-    const x = lerp(990, COLX, r), y = lerp(520 - 34, slotTop(6), r) - 50 * Math.sin(Math.PI * r);
+    const x = lerp(990, COLX, r), y = lerp(520 - 34, slotTop(3), r) - 50 * Math.sin(Math.PI * r);
     blocks += block(x, y, lerp(128, COLW, r), "turn 2 · line 412", "background:rgba(111,220,166,0.12);color:var(--good);border:1px solid var(--good)", 1);
   }
   const pill = f(RECALL - 0.45, 0.35);
@@ -195,8 +216,8 @@ function pitchScene(u, still = false) {
       <div class="hero-title" style="font-size:48px;opacity:${f(0)};transform:translateY(${(1 - f(0)) * 14}px)">Long agent sessions. <em>Small, cached prompts.</em></div>
       <div style="margin-top:26px">
         ${bullet(1, 0.7, "Every turn is saved <b style='color:var(--smart)'>verbatim</b> to a local SQLite store.")}
-        ${bullet(2, TRIM - 0.1, "Older turns leave the prompt, so it stays <b style='color:var(--smart)'>under your limit</b> and the cache keeps hitting.")}
-        ${bullet(3, RECALL - 0.5, "The agent <b style='color:var(--smart)'>searches and queries</b> its history when it needs a detail.")}
+        ${bullet(2, PAD - 0.1, "At your token limit the agent writes a <b style='color:var(--smart)'>scratchpad</b>, and the context <b style='color:var(--smart)'>restarts from it</b>.")}
+        ${bullet(3, RECALL - 0.5, "The agent <b style='color:var(--smart)'>searches and queries</b> older turns when it needs a detail.")}
       </div>
     </div>
     <div style="position:absolute;left:${COLX}px;top:104px;font-size:13px;font-weight:600;color:var(--muted);letter-spacing:0.08em;opacity:${f(0.3)}">PROMPT</div>
@@ -222,9 +243,9 @@ function terminalScene(t) {
   const VIEW = 512 - 38 - 44 - 22;
   const offset = Math.max(0, H - VIEW);
   const ctx = ctxAt(t);
-  const stored = t < TRIM_T ? 0 : Math.round(STORED * easeOut(clamp((t - TRIM_T) / 0.6)));
+  const stored = t < RESTART_T ? 0 : Math.round(STORED * easeOut(clamp((t - RESTART_T) / 0.6)));
   const over = ctx > LIMIT;
-  const flash = t >= TRIM_T ? Math.exp(-(t - TRIM_T) * 3) : 0;
+  const flash = t >= RESTART_T ? Math.exp(-(t - RESTART_T) * 3) : 0;
   const f = easeOut(seg(t, 0, 0.4));
   return `
     <div class="brand"><div class="logo"></div><span>Smarter Compact</span></div>
@@ -236,10 +257,10 @@ function terminalScene(t) {
         <span>context</span>
         <div class="gauge"><i style="width:${Math.min(100, ctx / 120 * 100)}%;background:${over ? "var(--keep)" : "var(--smart)"}"></i><u style="left:${LIMIT / 120 * 100}%"></u></div>
         <span style="color:var(--ink);min-width:118px">${Math.round(ctx)}k / ${LIMIT}k</span>
-        <span>session store</span><span style="color:${stored ? "var(--smart)" : "var(--ink)"}">${stored} messages</span>
+        <span>session store</span><span style="color:var(--ink)">every message saved</span>${stored ? `<span style="color:var(--smart)">${stored} out of context</span>` : ""}
       </div>
     </div>
-    <div class="foot">Illustrative session: the prompts, files and numbers are examples. The trim, the note left in the prompt and the tools are Smarter Compact's own.</div>`;
+    <div class="foot">Illustrative session: the prompts, files and log counts are examples. The restart's size (102k to 29k tokens, 60 messages moved out) is from a real session of 2026-12-25. The limit here is 100k; you can change it.</div>`;
 }
 
 const SAVINGS = [
@@ -280,7 +301,7 @@ function endScene(u) {
     ${rows}
     <div style="position:absolute;left:56px;top:470px;font-size:19px;color:var(--ink);opacity:${f(2.9)}">Better answers too: <b style="color:var(--good)">+0.46</b> <span style="color:var(--muted)">score on log tasks (95% CI 0.34–0.57)</span></div>
     <div class="install" style="top:520px;opacity:${f(3.5, 0.3)}"><span class="p">$</span>${typed}<span style="color:var(--good)">${caret}</span></div>
-    <div class="foot" style="opacity:${f(3.0)}">Paired list-price cost, Smarter Compact ÷ keep everything, seed-matched trials. ContextBench synthetic tasks, Claude Haiku 5.5, 2–3 pairs per size. Average is the mean of the four ratios (0.15).</div>`;
+    <div class="foot" style="opacity:${f(3.0)}">Paired list-price cost, Smarter Compact ÷ keep everything, seed-matched trials. ContextBench synthetic tasks, Claude Haiku 5.5, 2–3 pairs per size. Average is the mean of the four ratios (0.15). Measured at v0.9.0, before the scratchpad restart became the default.</div>`;
 }
 
 const T_PITCH = 6.4;

@@ -1,10 +1,10 @@
 # Smarter Compact
 
-**Context management (smart compaction) for coding agents.** Long sessions keep small, cached prompts. Every message goes into a local SQLite session store. Once the prompt reaches your token limit, older turns leave it, and the next kept turn carries a pointer to them.
+**Context management (smart compaction) for coding agents.** Long sessions keep small, cached prompts. Every message goes into a local SQLite session store. At your token limit, the agent writes a scratchpad: what it found, what it changed, what is left. The context then restarts from the task, the scratchpad and the newest step. Older turns stay in the store.
 
 <p align="center">
-<video src="media/smarter-compact-demo.mp4" poster="media/smarter-compact-demo-poster.png" width="720" autoplay loop muted playsinline controls aria-label="How it works: the prompt fills, turns 1–4 move to the session store, a search pulls a line back. Then a Claude Code session: the prompt crosses 95k, Smarter Compact moves older messages to the session store, and the agent later answers from the trimmed logs with smart_compact_sql and smart_compact_get (illustrative session); then the benchmark savings chart, 85% average.">
-<img src="media/smarter-compact-demo.gif" alt="Smarter Compact in a Claude Code session (illustrative)" width="720" />
+<video src="media/smarter-compact-demo.mp4" poster="media/smarter-compact-demo-poster.png" width="720" autoplay loop muted playsinline controls aria-label="How it works: the prompt fills to the token limit, the agent writes a scratchpad, the context restarts from it, turns 1–7 move to the session store, and a search pulls a line back. Then a Claude Code session: the context passes its 100k limit, Smarter Compact asks for the scratchpad, the agent writes it, and the context restarts, 102k to 29k tokens, with 60 messages moved out. The agent later answers from the older logs with smart_compact_sql and smart_compact_get (illustrative session, restart size from a real one). Then the benchmark savings chart, 85% average.">
+<img src="media/smarter-compact-demo.gif" alt="Smarter Compact in a Claude Code session: the agent writes its scratchpad and the context restarts from it (illustrative)" width="720" />
 </video>
 </p>
 
