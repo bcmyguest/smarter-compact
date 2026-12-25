@@ -233,11 +233,33 @@ FAILED = [
     ("cd /w && sed -i s/a/b/ a.py && npm test", "Exit code 2\nsed: can't read a.py", ["Latest test results:", "- result unclear: npm test"]),
     ("sed -i s/a/b/ /w/a.py; npm test", "1 failed in 1s", ["Latest test results:", "- failed: npm test"]),
     ("sed -i s/a/b/ /w/a.py && npm test && cp a /w/b", "1 passed in 1s\ncp: cannot stat a",
-     ["Files written:", "- /w/a.py", "Latest test results:", "- result unclear: npm test"]),
+     ["Files written:", "- /w/a.py", "Latest test results:", "- result unclear, files may have been edited since: npm test"]),
     ("cat old.log && sed -i s/a/b/ /w/a.py && npm test", "1 failed in 1s", ["Latest test results:", "- failed: npm test"]),
     ("pytest a.py && sed -i s/a/b/ /w/a.py && pytest b.py", "1 failed in 1s",
      ["Latest test results:", "- failed, one result for 2 runs: pytest a.py; pytest b.py"]),
     ("npm test && npm run lint", "Exit code 1\n5 passed in 1s", ["Latest test results:", "- result unclear: npm test"]),
+]
+# (call after a read of /w/a.py and a passing npm test, the mark both then carry: certain, possible or none). Only certain writes are listed.
+EDITED, MAYBE = "edited since", "may have been edited since"
+LATER = [
+    (("Edit", {"file_path": "/w/a.py"}, "ok"), EDITED),
+    (("Edit", {"file_path": "/w/a.py"}, "no match", True), ""),
+    (("Bash", {"command": "cd /w && sed -i s/a/b/ a.py && pytest"}, "1 failed in 1s", True), EDITED),
+    (("Bash", {"command": "cd /w && sed -i s/a/b/ a.py && pytest"}, "Killed", True), MAYBE),
+    (("Bash", {"command": "sed -i s/a/b/ /w/a.py; pytest"}, "1 failed in 1s", True), MAYBE),
+    (("Bash", {"command": "cat > /w/a.py <<'E'\nx = 1\nE\npytest"}, "1 failed in 1s", True), MAYBE),
+    (("Bash", {"command": "echo x > /w/a.py && false"}, "Exit code 1", True), MAYBE),
+    (("Bash", {"command": "sed -i s/a/b/ /w/a.py; pytest"}, "aborted by user after 2.0s", True), MAYBE),
+    (("Bash", {"command": "sed -i s/a/b/ /w/a.py; pytest"}, "[Request interrupted by user for tool use]", True), MAYBE),
+    (("Bash", {"command": "sed -i s/a/b/ /w/a.py; pytest"}, "exec command rejected by user", True), ""),
+    (("Bash", {"command": "sed -i s/a/b/ /w/a.py; pytest"}, "Permission to use Bash has been denied.", True), ""),
+]
+# (command, output, is_error, the test line) for writes after the run in the same command.
+AFTER_RUN = [
+    ("npm test; sed -i s/a/b/ /w/a.py", "5 passed in 1s", False, "passed, files edited since: npm test"),
+    ("npm test; sed -i s/a/b/ /w/a.py; false", "5 passed in 1s", True, "result unclear, files may have been edited since: npm test"),
+    ("sed -i s/a/b/ /w/a.py; npm test", "1 failed in 1s", True, "failed: npm test"),
+    ("npm test | tee /w/log", "5 passed in 1s", False, "passed: npm test"),
 ]
 # Commands whose results, in this order, may not replace each other.
 APART = [("pytest -q", "1 failed, 3 passed in 1s"), ('cd "$PKG" && pytest -q', "5 passed in 1s")]
@@ -293,6 +315,9 @@ def said_lines(want):
 
 def bash(command, out="", *error):
     return ("Bash", {"command": command}, out, *error)
+
+
+OLDER = [("Read", {"file_path": "/w/a.py"}, NUMBERED), bash("npm test", "5 passed in 1s")]
 
 
 class RecapRestartTests(Base):
@@ -744,14 +769,16 @@ class RecapRestartTests(Base):
         for call, want in CUT_READS:
             self.assertTrue(listed([call])[0].endswith(f"Files read:\n- {want}"), (call, listed([call])[0]))
 
-    def test_a_failed_edit_leaves_a_read_current(self):
-        read = ("Read", {"file_path": "/w/a.py"}, NUMBERED)
-        for call in (("Edit", {"file_path": "/w/a.py"}, "no match", True), bash("sed -i s/a/b/ /w/a.py", "denied", True)):
-            text, _ = listed([read, call])
-            self.assertNotIn("edited since", text)
-            self.assertNotIn("Files written", text)
-        # The edit ran before the tests failed.
-        self.assertIn("lines 40-60 (edited since)", listed([read, bash("cd /w && sed -i s/a/b/ a.py && npm test", "1 failed in 1s", True)])[0])
+    def test_a_write_that_may_have_run_marks_older_results(self):
+        for call, mark in LATER:
+            text, _ = listed([*OLDER, call])
+            self.assertIn(f"- /w/a.py: lines 40-60{mark and f' ({mark})'}", text.split("\n"), call)
+            self.assertIn(f"- passed{mark and f', files {mark}'}: npm test", text.split("\n"), call)
+            self.assertEqual("Files written" in text, mark == EDITED, call)
+        self.assertIn("lines 40-60 (edited since)", listed([*OLDER, LATER[4][0], LATER[0][0], LATER[4][0]])[0])
+        self.assertNotIn("edited since", listed([LATER[8][0], *OLDER])[0])
+        for command, out, error, want in AFTER_RUN:
+            self.assertIn(f"- {want}", listed([bash(command, out, error)])[0].split("\n"), command)
 
     def test_a_call_that_did_not_run_leaves_nothing(self):
         for text in REFUSED:
@@ -811,6 +838,7 @@ class RecapRestartTests(Base):
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_the_plugin_lists_the_same_pointers(self):
         cases = [listed(c) for c in (WORK, [], *([bash(c, "x")] for c, _ in CHAINS), *([bash(c, o)] for c, o, _ in TEST_LINES),
+                                     *([*OLDER, c] for c, _ in LATER), *([bash(c, o, e)] for c, o, e, _ in AFTER_RUN),
                                      *([bash(c, o, True)] for c, o, _ in FAILED), *([c] for c, _ in CUT_READS),
                                      *([bash("cd /w && sed -i s/a/b/ a.py && npm test", t, e)] for t in REFUSED for e in (True, False)),
                                      [bash(*c) for c in APART], [bash('cd "$D" && echo x > out.txt')], [

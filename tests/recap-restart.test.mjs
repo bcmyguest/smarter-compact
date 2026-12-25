@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { pointers } from "../plugin/lib/context-ledger.mjs";
 import { forgetText } from "../plugin/lib/forget.mjs";
 import { RESTART_LABEL, recapInstruction, recallToolNames, trimContext, trimSettings } from "../plugin/lib/context-trim.mjs";
 import { rmHome } from "./rm-home.mjs";
@@ -326,6 +327,18 @@ test("the restart note lists files and test results, unchanged by later work", w
     view = again;
   }
 }));
+
+test("a write that may have run marks older reads and test results", () => {
+  const list = (call) => pointers([["Read", { file_path: "/w/a.py" }, "x", false], ["Bash", { command: "npm test" }, "5 passed in 1s", false], call]
+    .map(([name, args, out, isError], k) => [k, `r${k}`, name, args, out, isError]), "find()");
+  for (const command of ["sed -i s/a/b/ /w/a.py; pytest", "cat > /w/a.py <<'E'\nx\nE\npytest"]) {
+    const text = list(["Bash", { command }, "1 failed in 1s", true]);
+    assert.ok(!text.includes("Files written"), text);
+    assert.ok(text.includes("- passed, files may have been edited since: npm test\n"), text);
+    assert.ok(text.endsWith("- /w/a.py: whole (may have been edited since)"), text);
+    assert.ok(!list(["Bash", { command }, "exec command rejected by user", true]).includes("edited since"));
+  }
+});
 
 test("restart off sends the same bytes as before", withHome(async (home) => {
   const got = [];

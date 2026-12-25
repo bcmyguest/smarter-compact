@@ -109,6 +109,9 @@ const REFUSED_RE = new RegExp("^(?:<tool_use_error>|The user doesn't want to (?:
   + "|(?:A )?PreToolUse(?::\\S+)? hook |\\[Tool call (?:skipped|not completed|did not complete|interrupted)|\\[Request interrupted by user"
   + "|(?:exec command|patch) rejected|exec_command failed|aborted (?:by user|before dispatch)|Wall time: [0-9.]+ seconds\\naborted by user"
   + "|Permission denied: )");
+/** Those of them that may start the result of a call that was stopped while it ran (ledger._STOPPED_RE). */
+const STOPPED_RE = new RegExp("^(?:The user doesn't want to take this action right now|\\[Tool call (?:not completed|did not complete|interrupted)"
+  + "|\\[Request interrupted by user|(?:Wall time: [0-9.]+ seconds\\n)?aborted by user)");
 /** A passing outcome that would show failures too: a count of 0, or a summary line that names any (ledger._FULL_RE). */
 const FULL_RE = new RegExp("passed[^;]* in [0-9.]+s|Ran [0-9]+ tests? in [0-9.]+s; OK| 0 failed|fail 0|Failures: 0"
   + "|Test (?:Suites|Files):? [^;]*; Tests:? ");
@@ -836,38 +839,61 @@ function provenWrites(parts, text) {
   return out;
 }
 
+/** The paths a command writes after its last test run and the filters of that run (ledger._late_writes). */
+function lateWrites(parts) {
+  const last = parts.findLastIndex((part) => testRuns([part])[0].length);
+  if (last < 0) return new Set();
+  const after = parts.slice(last + 1);
+  const end = after.findIndex(([op]) => !PIPES.has(op));
+  return new Set((end < 0 ? [] : after.slice(end)).flatMap(([, command]) => {
+    const [w, targets] = argv(command) ?? [[], []];
+    return [...targets, ...argvWrites(w)].map(normPath);
+  }));
+}
+
+/** How to mark a result recorded at [certain writes, possible writes] when the counts are now (ledger._since). */
+const since = (at, now) => (at[0] < now[0] ? "edited since" : at[1] < now[1] ? "may have been edited since" : "");
+
 /** What the restart note lists, each latest last; only the note uses it, so CONTEXT_LEDGER's block stays (ledger._recorded). */
 function recorded(steps) {
   const written = new Map();
+  const maybe = new Map();
   const reads = new Map();
   const runs = new Map();
   for (const [, , name, args, raw, isError] of steps) {
     const text = raw || "";
-    if (REFUSED_RE.test(text)) continue;
+    const stopped = STOPPED_RE.test(text);
+    if (REFUSED_RE.test(text) && !stopped) continue;
     const found = effects(name, args);
     const isShell = typeof name === "string" && SHELL_TOOLS.has(name.toLowerCase()) && args && typeof args === "object" && !Array.isArray(args);
     const shell = shellText((isShell ? shellCommand(args) : null) || "");
     const parts = simpleCommands(shell);
     const folder = cdDir(parts);
-    const ran = isError ? provenWrites(parts, text) : null;
-    for (const [, target] of found.filter((e) => e[0] === "edit" && (!ran || ran.has(e[1])))) {
+    const proven = isError && !stopped ? provenWrites(parts, text) : null;
+    const late = [0, 0];
+    for (const [, target] of found.filter((e) => e[0] === "edit")) {
+      const sure = !stopped && (!proven || proven.has(target));
+      if (!sure && !stopped && LEDGER_WRITE_TOOLS.has(name.toLowerCase())) continue; // it failed, so it wrote nothing
       const path = inDir(target, folder) || target + UNKNOWN_DIR;
-      const n = (written.get(path) ?? 0) + 1;
-      written.delete(path);
-      written.set(path, n);
+      const counts = sure ? written : maybe;
+      const n = (counts.get(path) ?? 0) + 1;
+      counts.delete(path);
+      counts.set(path, n);
+      if (lateWrites(parts).has(target)) late[sure ? 0 : 1] += 1;
     }
+    if (stopped) continue;
     let seen = found.filter((e) => e[0] === "read").map(([, path, lo, hi, kind]) => [path,
       rangeLabel(...(READ_TOOLS.has(kind) ? shownRange(text, lo, hi) : [lo, hi]), kind), false]);
     if (!seen.length) seen = chainedReads(parts, folder);
     const isCut = TRUNCATED_RE.test(text);
-    for (const [path, full, late] of isError ? [] : seen) {
+    for (const [path, full, rewritten] of isError ? [] : seen) {
       // A read tool numbers its lines, so a range it reports is what was shown.
       const label = isCut && (isShell || full === "whole") ? partOf(full) : full;
       const labels = reads.get(path) ?? new Map();
       reads.delete(path);
       reads.set(path, labels);
       labels.delete(label);
-      labels.set(label, (written.get(path) ?? 0) - (late ? 1 : 0));
+      labels.set(label, [(written.get(path) ?? 0) - (rewritten ? 1 : 0), maybe.get(path) ?? 0]);
     }
     const [tests, loop, partial] = found.some((e) => e[0] === "test") ? testRuns(parts) : [[], false, false];
     if (tests.length) {
@@ -878,10 +904,10 @@ function recorded(steps) {
       const key = JSON.stringify([folder, command]);
       runs.delete(key);
       runs.set(key, { folder, command, shown, shared: several !== 1 ? `, one result for ${several} runs` : "", verdict: result,
-        at: sumOf(written.values()) });
+        at: [sumOf(written.values()) - late[0], sumOf(maybe.values()) - late[1]] });
     }
   }
-  return { written, reads, runs: [...runs.values()] };
+  return { written, maybe, reads, runs: [...runs.values()] };
 }
 
 /** The length to cut messages of these sizes to so that they fit in left, the longest first; null when all fit. */
@@ -943,15 +969,19 @@ export function said(texts, search, dropped = 0) {
 
 /** The restart note's pointer list for steps (walk's), at most POINTERS_MAX_CHARS; "" when it lists nothing (ledger.pointers). */
 export function pointers(steps, search) {
-  const { written: files, reads: ranges, runs } = recorded(steps);
-  const edits = sumOf(files.values());
+  const { written: files, maybe, reads: ranges, runs } = recorded(steps);
+  const edits = [sumOf(files.values()), sumOf(maybe.values())];
   const written = [...files.keys()].reverse().map((p) => `- ${oneLine(p)}`);
   const tests = [...runs].reverse().map(({ folder, command, shown, shared, verdict: result, at }) => {
     const where = folder === null ? UNKNOWN_DIR : folder && runs.filter((r) => r.command === command).length > 1 ? ` (in ${oneLine(folder)})` : "";
-    return `- ${result}${shared}${at < edits ? ", files edited since" : ""}: ${oneLine(shown)}${where}`;
+    const mark = since(at, edits);
+    return `- ${result}${shared}${mark && `, files ${mark}`}: ${oneLine(shown)}${where}`;
   });
   const reads = [...ranges].reverse().map(([path, labels]) => {
-    const shown = [...labels].reverse().map(([label, at]) => label + (at < (files.get(path) ?? 0) ? " (edited since)" : ""));
+    const shown = [...labels].reverse().map(([label, at]) => {
+      const mark = since(at, [files.get(path) ?? 0, maybe.get(path) ?? 0]);
+      return label + (mark && ` (${mark})`);
+    });
     return `- ${oneLine(path)}: ${shown.slice(0, POINTERS_MAX_RANGES).join(", ")}`;
   });
   if (!written.length && !tests.length && !reads.length) return "";

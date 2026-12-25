@@ -91,6 +91,10 @@ _REFUSED_RE = re.compile(
     r"|(?:A )?PreToolUse(?::\S+)? hook |\[Tool call (?:skipped|not completed|did not complete|interrupted)|\[Request interrupted by user"
     r"|(?:exec command|patch) rejected|exec_command failed|aborted (?:by user|before dispatch)|Wall time: [0-9.]+ seconds\naborted by user"
     r"|Permission denied: ")
+# Those of them that may start the result of a call that was stopped while it ran.
+_STOPPED_RE = re.compile(
+    r"The user doesn't want to take this action right now|\[Tool call (?:not completed|did not complete|interrupted)"
+    r"|\[Request interrupted by user|(?:Wall time: [0-9.]+ seconds\n)?aborted by user")
 # A passing outcome (run_outcome) that would show failures too: a count of 0, or a summary line that names any.
 _FULL_RE = re.compile(
     r"passed[^;]* in [0-9.]+s|Ran [0-9]+ tests? in [0-9.]+s; OK| 0 failed|fail 0|Failures: 0"
@@ -643,35 +647,57 @@ def _proven_writes(parts, text):
     return out
 
 
+def _late_writes(parts):
+    """The paths a command (_simple_commands) writes after its last test run and the filters of that run."""
+    last = max((k for k, part in enumerate(parts) if _test_runs([part])[0]), default=len(parts))
+    after = itertools.dropwhile(lambda part: part[0] in _PIPES, parts[last + 1:])
+    argvs = [_argv(command) or ([], [], True) for _, command, _ in after]
+    return {norm_path(path) for words, targets, _ in argvs for path in targets + _argv_writes(words)}
+
+
+def _since(at, now):
+    """How to mark a result recorded at (certain writes, possible writes) when the counts are now."""
+    return "edited since" if at[0] < now[0] else "may have been edited since" if at[1] < now[1] else ""
+
+
 def _recorded(steps):
-    """What the restart note lists, from the steps walk takes, each latest last: {"written": {path: writes}, "reads":
-    {path: {label: writes of path before it}}, "runs": {(folder or None, commands): (prefix, verdict, writes before it,
-    commands with their filters)}}. Only
-    the note uses it, so its wider reading of shell commands leaves CONTEXT_LEDGER's block alone."""
-    written, reads, runs = {}, {}, {}
+    """What the restart note lists, from the steps walk takes, each latest last: {"written": {path: writes}, "maybe":
+    {path: writes that may have run}, "reads": {path: {label: (written, maybe) of path before it}}, "runs": {(folder or
+    None, commands): (prefix, verdict, (written, maybe) before it, commands with their filters)}}. Only the note uses
+    it, so its wider reading of shell commands leaves CONTEXT_LEDGER's block alone."""
+    written, maybe, reads, runs = {}, {}, {}, {}
     for _, _, name, args, text, is_error in steps:
         text = text or ""
-        if _REFUSED_RE.match(text):
+        stopped = _STOPPED_RE.match(text)
+        if _REFUSED_RE.match(text) and not stopped:
             continue
         found = effects(name, args)
         command = shell_command(args) if (name or "").lower() in SHELL_TOOLS and isinstance(args, dict) else None
         shell = _shell_text(command or "")
         parts = _simple_commands(shell)
         folder = _cd_dir(parts)
-        proven = _proven_writes(parts, text) if is_error else ()
-        for path in (e[1] for e in found if e[0] == "edit" and (not is_error or e[1] in proven)):
-            path = _in_dir(path, folder) or path + _UNKNOWN_DIR
-            written[path] = written.pop(path, 0) + 1
+        proven = _proven_writes(parts, text) if is_error and not stopped else ()
+        late = [0, 0]
+        for target in (e[1] for e in found if e[0] == "edit"):
+            sure = not stopped and (not is_error or target in proven)
+            if not sure and not stopped and name.lower() in LEDGER_WRITE_TOOLS:  # it failed, so it wrote nothing
+                continue
+            path = _in_dir(target, folder) or target + _UNKNOWN_DIR
+            counts = written if sure else maybe
+            counts[path] = counts.pop(path, 0) + 1
+            late[not sure] += target in _late_writes(parts)
+        if stopped:
+            continue
         seen = [(path, _range_label(*(_shown_range(text, lo, hi) if kind in READ_TOOLS else (lo, hi)), kind), False)
                 for _, path, lo, hi, kind in (e for e in found if e[0] == "read")] or _chained_reads(parts, folder)
         cut = TRUNCATED_RE.search(text)
-        for path, label, late in () if is_error else seen:
+        for path, label, rewritten in () if is_error else seen:
             # A read tool numbers its lines, so a range it reports is what was shown.
             if cut and (command or label == "whole"):
                 label = _part_of(label)
             labels = reads[path] = reads.pop(path, {})
             labels.pop(label, None)
-            labels[label] = written.get(path, 0) - late
+            labels[label] = (written.get(path, 0) - rewritten, maybe.get(path, 0))
         ran, loop, partial = _test_runs(parts) if any(e[0] == "test" for e in found) else ([], False, False)
         if ran:
             several = "several" if loop else len(ran)
@@ -681,8 +707,9 @@ def _recorded(steps):
             verdict = _verdict(text, is_error, len(parts) == 1)
             if verdict == "passed" and partial and (several != 1 or not _FULL_RE.search(run_outcome(text)[0])):
                 verdict = "result unclear"
-            runs[key] = (f", one result for {several} runs" if several != 1 else "", verdict, sum(written.values()), shown)
-    return {"written": written, "reads": reads, "runs": runs}
+            at = (sum(written.values()) - late[0], sum(maybe.values()) - late[1])
+            runs[key] = (f", one result for {several} runs" if several != 1 else "", verdict, at, shown)
+    return {"written": written, "maybe": maybe, "reads": reads, "runs": runs}
 
 
 def _said_limit(sizes, left):
@@ -744,17 +771,19 @@ def pointers(steps, search):
     each test command and files read with their lines, newest first; "" when there are none. search is the call that
     fetches the full text."""
     state = _recorded(steps)
-    files, edits = state["written"], sum(state["written"].values())
+    files, maybe = state["written"], state["maybe"]
+    edits = (sum(files.values()), sum(maybe.values()))
     written = [f"- {_one_line(p)}" for p in reversed(files)]
     commands = [command for _, command in state["runs"]]
     tests = []
     for (folder, command), (shared, verdict, at, shown) in reversed(state["runs"].items()):
-        since = ", files edited since" if at < edits else ""
+        since = (mark := _since(at, edits)) and f", files {mark}"
         where = _UNKNOWN_DIR if folder is None else f" (in {_one_line(folder)})" if folder and commands.count(command) > 1 else ""
         tests.append(f"- {verdict}{shared}{since}: {_one_line(shown)}{where}")
     reads = []
     for path, labels in reversed(state["reads"].items()):
-        shown = [label + (" (edited since)" if at < files.get(path, 0) else "") for label, at in reversed(labels.items())]
+        now = (files.get(path, 0), maybe.get(path, 0))
+        shown = [label + ((mark := _since(at, now)) and f" ({mark})") for label, at in reversed(labels.items())]
         reads.append(f"- {_one_line(path)}: {', '.join(shown[:POINTERS_MAX_RANGES])}")
     if not (written or tests or reads):
         return ""
