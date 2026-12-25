@@ -122,7 +122,7 @@ Per-episode medians over every logged round:
 The start context is `start_tokens_measured`. The arms have different episode counts because the verification rounds rerun only the instances whose round 1 differs from `full`.
 
 Decision for the plan's two questions:
-- `CONTEXT_RECAP_RESTART` stays opt-in: recap6 beat neither native nor the full − 2 bar.
+- This run did not support turning `CONTEXT_RECAP_RESTART` on: recap6 beat neither native nor the full − 2 bar. The project owner has since made it the default after later tests; `0` turns it off.
 - A 4K trim budget damages repairs by the pre-registered rule, so the trim keeps its model-aware thresholds and no 4K budget is adopted.
 
 Per the null-result policy, this run is not repeated until the measured code changes. The raw episodes (`bench/compactbench/results/episodes.jsonl`) stay out of git, because `results/` is ignored.
