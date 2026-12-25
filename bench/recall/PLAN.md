@@ -40,6 +40,9 @@ action first, and has only a total cap of 6,000 characters. The rules above are 
 pasted logs crowd short messages out of the list of what the user said, so short messages now go first. `native` and `current` do not
 use that list. Compactions, trims and restarts are now all counted as falls of 30% or more in prompt size.
 
+**Limit to state with any result.** File and shell tools are off here, so `native` cannot open the transcript its summary points to. With them
+on it can and does (bench/mixed smoke test). This test measures agents without such tools, not normal Claude Code use.
+
 **Exclusions.** Only sessions ended by a login, network or rate-limit error; these are rerun once. A session that stops
 answering or times out keeps its score.
 

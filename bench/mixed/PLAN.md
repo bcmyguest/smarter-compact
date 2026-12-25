@@ -29,5 +29,9 @@ Changes to the job after the smoke test are written here before any scored sessi
 left in `__pycache__`. Both sessions were stopped and the files are now left out. Longrun seeds 6 to 9 had the same files; in every
 command of those sessions they appear only as a folder to skip in a `diff`.
 
+*Smoke results, before any scored session.* `native` compacted 3 times and kept 1.000; `current` trimmed 4 times and kept 0.989. Claude
+Code's summary carried the rules and named its own transcript file, which the agent searched for the deploy log. The job is likely too
+easy for the first rule. It stays as it is: making it harder until an arm fails would be choosing the result. The cost and tickets rule still applies.
+
 **Exclusions.** Only sessions ended by a login, network or rate-limit error; rerun once. **Budget.** About $6; stop at $12.
 A null result is published.
