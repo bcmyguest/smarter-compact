@@ -58,3 +58,17 @@ test("the view stays byte-identical until the next trim", async () => {
     assert.equal(JSON.stringify(second.slice(0, first.length)), JSON.stringify(first));
   });
 });
+
+test("clearing keeps as many recent results as fit the target, and 2 when they are huge", async () => {
+  const plain = session(120).filter((m) => m.role !== "system");
+  const clearing = { CONTEXT_CLEAR_KEEP_RESULTS: "10", CONTEXT_COMPRESS_OVER_TOKENS: "0" };
+  await withHome(async (send) => assert.equal(wholeResults(await send(plain, { ...clearing, CONTEXT_CLEAR_FILL: "0" })), 10));
+  await withHome(async (send) => {
+    const view = await send(plain, clearing);
+    assert.ok(wholeResults(view) > 15, String(wholeResults(view)));
+    assert.ok(JSON.stringify(view).length < 20000 * 6);
+  });
+  const huge = structuredClone(plain);
+  for (const m of huge) if (m.role === "tool") m.content[0].result.value += "z".repeat(90000);
+  await withHome(async (send) => assert.equal(wholeResults(await send(huge, clearing)), 2));
+});
