@@ -255,7 +255,7 @@ class LongNotesTests(Base):
 
         mid_turn = ("<system-reminder>\nThe user sent a new message while you were working:\nalso fix Y\n\nThis is how Claude Code "
                     "surfaces messages the user sends mid-turn \u2014 within the running turn.\n</system-reminder>")
-        for text in ("also fix Y", mid_turn):
+        for text in ("also fix Y", mid_turn, "<system-reminder> tags leak into the note; fix it"):
             shutil.rmtree(self.ctx, ignore_errors=True)
             msgs, _ = self.grow([TASK, *step(500), *noted(501, text),
                                  *noted(502, "<system-reminder>todo list</system-reminder>"),

@@ -126,6 +126,7 @@ const SCRATCHPAD_TOOL_RE = /(?:^|[^a-z0-9])smart_compact_scratchpad$/;
 const CLIENT_TEXT_RE = new RegExp("^(?:(?:Stop|TeammateIdle|TaskCreated|TaskCompleted) hook feedback:|\\[Request interrupted(?: by user|:)"
   + "|\\[SYSTEM NOTIFICATION - NOT USER INPUT\\]|\\[MESSAGE FROM NON-USER SOURCE|\\[SCHEDULED TASK - AUTOMATED FIRING"
   + "|(?:The coordinator|Another Claude session) sent a message while you were working:"
+  + "|(?:A message arrived from [^\\n]*:\\n)?<channel source="
   + "|<(?:task-notification|local-command-[a-z]+|bash-(?:stdout|stderr|exit-code)|user-prompt-submit-hook|environment_context)>)");
 /** What a note must hold when it replaces the turns, and when to write it; proxy RECAP_DETAIL, RECAP_SAME_STEP. */
 const RECAP_DETAIL = "For anything unfinished, give the file path, the line number and the exact lines that matter; for each "
@@ -272,8 +273,8 @@ const MAX_CHARS_PER_TOKEN = 8.0;
 const MAX_USAGE_THREADS = 32;
 const BLOB_REF_RE = /smart_compact_get\(id="([0-9a-f]{16})"\)/;
 const REMINDER_RE = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
-/** Any spelling of a reminder tag, one whole reminder, and Claude Code's wrapper around a mid-turn message; proxy adapters.py. */
-const REMINDER_TAG_RE = /<\s*(?:(\/)\s*)?system-reminder\b[^>]*>?/i;
+/** Any spelling of a reminder tag, its end missing too, one whole reminder, and Claude Code's wrapper around a mid-turn message; proxy adapters.py. */
+const REMINDER_TAG_RE = /<\s*(?:(\/)\s*)?system-reminder\b(?:[^<>]*>)?/i;
 const WRAPPED_RE = /^<system-reminder((?: id="[0-9a-f]+")?)>\n([\s\S]*)\n<\/system-reminder\1>$/;
 const MID_TURN_HEAD = "The user sent a new message while you were working:\n";
 const MID_TURN_TAIL = "\n\nThis is how Claude Code surfaces messages the user sends mid-turn ";
@@ -600,8 +601,8 @@ function typed(text) {
     const end = own.lastIndexOf(MID_TURN_TAIL);
     if (end >= 0) own = own.slice(0, end);
   }
-  // Text after a closing tag is outside a reminder; a mid-turn message may also open one.
-  const lost = rest.some((part, k) => k % 2 && (rest[k - 1] ? part.trim() : part.trimStart().startsWith(MID_TURN_HEAD)));
+  // Text is outside a reminder unless it sits between an opening tag and a closing one; a mid-turn message may open one.
+  const lost = rest.some((part, k) => k % 2 && (rest[k - 1] || !rest[k + 1] ? part.trim() : part.trimStart().startsWith(MID_TURN_HEAD)));
   return [own.trim(), lost];
 }
 

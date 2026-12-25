@@ -17,8 +17,8 @@ from .compress import (
 )
 
 _REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
-# Any spelling of either tag; the group is the slash of a closing one.
-_REMINDER_TAG_RE = re.compile(r"<\s*(?:(/)\s*)?system-reminder\b[^>]*>?", re.IGNORECASE)
+# Any spelling of either tag, its end missing too; the group is the slash of a closing one. The name is ASCII, as in JS.
+_REMINDER_TAG_RE = re.compile(r"<\s*(?:(/)\s*)?(?ai:system-reminder\b)(?:[^<>]*>)?")
 # One whole reminder as Claude Code writes it, with the id it may add on both tags.
 _WRAPPED_RE = re.compile(r'<system-reminder((?: id="[0-9a-f]+")?)>\n(.*)\n</system-reminder\1>', re.DOTALL)
 # How Claude Code (2.1.229 to 2.1.353) wraps a message the user sends while the agent works, inside a reminder or bare.
@@ -222,9 +222,9 @@ def typed(text):
     if own.startswith(MID_TURN_HEAD):
         sent, tail, bare = own[len(MID_TURN_HEAD):].rpartition(MID_TURN_TAIL)
         own = sent if tail else bare
-    # Text after a closing tag is outside a reminder; a mid-turn message may also open one.
-    lost = any(part.strip() if slash else part.lstrip().startswith(MID_TURN_HEAD)
-               for slash, part in zip(rest[::2], rest[1::2]))
+    # Text is outside a reminder unless it sits between an opening tag and a closing one; a mid-turn message may open one.
+    lost = any(part.strip() if slash or not end else part.lstrip().startswith(MID_TURN_HEAD)
+               for slash, part, end in zip(rest[::2], rest[1::2], [*rest[2::2], None]))
     return own.strip(), lost
 
 

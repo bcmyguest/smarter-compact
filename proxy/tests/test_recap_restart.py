@@ -76,6 +76,15 @@ CLIENT_TEXTS = [
     ('<system-reminder id="0123">\n' + MID_TURN.format("Do X") + "\n</system-reminder>", [None]),
     (f"{RULE}\n" + REMINDER.format("todo list"), [RULE]), (f"{RULE} " + REMINDER.format("todo") + " and more", [RULE, None]),
     (REMINDER.format("todo list") + f"\n{RULE}", [None]), ("<SYSTEM-REMINDER>\ntodo\n</SYSTEM-REMINDER>", []),
+    # A user can write a tag too: what follows one that nothing closes is counted.
+    ("<system-reminder> tags leak into the note; fix it", [None]), ("Strip `<system-reminder>` blocks first", ["Strip `", None]),
+    ("Strip <system-reminder> first\n" + REMINDER.format("todo"), ["Strip", None]), ("<system-reminder tags leak; fix it", [None]),
+    # Both languages read the tag name as ASCII and any space in the tag.
+    ("a <\u017fystem-reminder> b", ["a <\u017fystem-reminder> b"]), ("a <system-reminder\u00e9> b", ["a", None]),
+    ("a <\u00a0system-reminder> b", ["a", None]),
+    *((head + '<channel source="chat" chat_id="1">\ndo it\n</channel>', [])
+      for head in ("", "A message arrived from chat:\n", "A message arrived from chat while you were working:\n")),
+    ("A message arrived from Bob: ship it", ["A message arrived from Bob: ship it"]),
     (REMINDER.format("The coordinator sent a message while you were working:\ndo it"), []),
     ("The coordinator sent a message while you were working:\ndo it", []),
     ("Another Claude session sent a message while you were working:\ndo it", []),

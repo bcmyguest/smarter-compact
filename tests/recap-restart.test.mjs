@@ -245,6 +245,16 @@ test("the restart note lists what the user said, across a second restart", withH
   }
 }));
 
+test("a user message that opens a reminder tag stays in the restart view", withHome(async (home) => {
+  const sent = textMsg("user", "<system-reminder> tags leak into the note; fix it");
+  const msgs = [...history(4), sent, textMsg("user", "<system-reminder>todo list</system-reminder>")];
+  await run(home, msgs);
+  writePad(home, PAD);
+  const view = await run(home, reply(msgs, 1), { CONTEXT_TRIM_AT_TOKENS: "1000" });
+  assert.equal(events(home, "recap_restart").length, 1);
+  assert.deepEqual(view.slice(1), [sent, ...reply([], 1)]);
+}));
+
 test("a message sent mid-turn with a reminder tag stays in the restart view", withHome(async (home) => {
   const sent = textMsg("user", '<system-reminder id="0123456789abcdef">\nThe user sent a new message while you were working:\nalso fix Y\n\n'
     + "This is how Claude Code surfaces messages the user sends mid-turn \u2014 within the running turn.\n</system-reminder id=\"0123456789abcdef\">");
