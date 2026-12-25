@@ -21,7 +21,7 @@ const SMART_COMPACT_TAG = /<command-name>\/(?:smarter-compact|smart-compact)<\/c
 const ASCII_TRIM_RE = /^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g;
 const SID_UNSAFE_RE = /[^A-Za-z0-9._-]/gu;
 /** The scratchpad's cap in characters and the range CONTEXT_SCRATCHPAD_MAX_CHARS accepts; same as proxy settings.py. */
-export const SCRATCHPAD_MAX_CHARS = 2768;
+export const SCRATCHPAD_MAX_CHARS = 2500;
 const SCRATCHPAD_MAX_CHARS_RANGE = [500, 50000];
 
 /** CONTEXT_SCRATCHPAD_MAX_CHARS when it is plain digits within SCRATCHPAD_MAX_CHARS_RANGE, else the default. */

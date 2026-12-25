@@ -23,14 +23,8 @@ NUDGE_TAG = "<compact-scratchpad-nudge>"
 LOW = 1e-6
 SECTIONS = ("objective", "facts", "changes", "verification", "dead_ends", "remaining_plan")
 PAD = "## Objective\nship X\n\n## Facts and decisions\nthe store is at ~/context\n\n## Remaining plan\n1. docs"
-
-UNPROVEN_PAD = ("## Verification\ngreen\n\n## Unproven\nthe import check: I guessed its input\n\n"
-                "## Remaining plan\nreport")
-REMINDER = "The pad lists unproven items: go back to each one before you say the task is done."
-# Pads whose shown text has no unproven item: free text, an old sectioned pad, a blank section, one past the cap.
-PLAIN_PADS = ("goal: X", "unproven: free text", PAD, "## Unproven\n \n\n## Remaining plan\nstep",
-              "x" * SCRATCHPAD_MAX_CHARS + "\n## Unproven\ncut off",
-              "## Unproven\nnone\n\n## Remaining plan\nstep", "## Unproven\n None. \n", "## Unproven\n\x1c\x85\ufeff\xa0")
+# A pad from a version that had an "## Unproven" section; the heading is an unknown one now.
+OLD_PAD = "## Verification\ngreen\n\n## Unproven\nthe import check: I guessed its input\n\n## Remaining plan\nreport"
 TEXTS_JS = """
 const m = await import(process.argv[1]);
 const [sid, pads] = JSON.parse(process.argv[2]);
@@ -89,41 +83,15 @@ class ScratchpadSectionTests(Base):
         self.assertNotIn(NUDGE_TAG, dumped)
         self.assertEqual([e["scratchpad_chars"] for e in self.events("trim")], [len(PAD)])
 
-    def test_nudge_and_recap_instruction_ask_for_unproven_items(self):
-        names = recall_tool_names(["smart_compact_scratchpad"])
-        for text in (scratchpad_nudge(SID, names), recap_instruction(SID, names)):
-            self.assertIn("unproven=...", text)
-            self.assertIn("- unproven: what is not proven yet and why", text)
-
-    def test_notes_remind_of_unproven_items_only_when_the_pad_shows_some(self):
-        for pad in PLAIN_PADS:
-            shown = f"<compact-scratchpad>\n{pad[:SCRATCHPAD_MAX_CHARS]}\n</compact-scratchpad>"
-            self.assertEqual(scratchpad_block(pad), f"{SCRATCHPAD_LABEL}\n{shown}")
-            self.assertTrue(recap_restart_text(SID, pad).endswith(shown))
-        shown = f"<compact-scratchpad>\n{UNPROVEN_PAD}\n</compact-scratchpad>\n{REMINDER}"
-        self.assertEqual(scratchpad_block(UNPROVEN_PAD), f"{SCRATCHPAD_LABEL}\n{shown}")
-        self.assertTrue(recap_restart_text(SID, UNPROVEN_PAD).endswith(shown))
-
-    def test_none_with_more_text_is_an_unproven_item(self):
-        for body in ("none of the checks ran", "none\nthe cause", "\ufeffa guess"):
-            self.assertTrue(scratchpad_block(f"## Unproven\n{body}").endswith(REMINDER), body)
-
-    def test_the_reminder_stays_byte_identical_until_the_next_trim(self):
-        msgs = ask(anth_history(4), 0)
-        self.on(msgs)
-        self.pad(UNPROVEN_PAD)
-        self.force()
-        msgs = reply(msgs, 1)
-        first = self.on(msgs)["messages"]
-        self.assertEqual(json.dumps(first).count(REMINDER), 1)
-        self.pad(PAD)  # the agent proved the item; the sent note must not change
-        second = self.on(reply(msgs, 2))["messages"]
-        self.assertEqual(second[:len(first)], first)
+    def test_a_pad_with_an_unproven_heading_is_shown_whole(self):
+        shown = f"<compact-scratchpad>\n{OLD_PAD}\n</compact-scratchpad>"
+        self.assertEqual(scratchpad_block(OLD_PAD), f"{SCRATCHPAD_LABEL}\n{shown}")
+        self.assertTrue(recap_restart_text(SID, OLD_PAD).endswith(shown))
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_the_plugin_sends_the_same_texts(self):
         names = recall_tool_names(["smart_compact_scratchpad"])
-        pads = [*PLAIN_PADS, UNPROVEN_PAD]
+        pads = ["goal: X", PAD, OLD_PAD, "x" * (SCRATCHPAD_MAX_CHARS + 1)]
         module = (Path(__file__).resolve().parents[2] / "plugin" / "lib" / "context-trim.mjs").as_uri()
         out = subprocess.run(["node", "--input-type=module", "-e", TEXTS_JS, module, json.dumps([SID, pads])],
                              capture_output=True, check=True, encoding="utf-8").stdout

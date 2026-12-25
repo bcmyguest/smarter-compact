@@ -19,11 +19,10 @@ When the estimated prompt passes `CONTEXT_SCRATCHPAD_NUDGE_AT` (default `0.75`) 
 - `facts`: facts it would otherwise re-discover (paths, commands, values) and decisions and why
 - `changes`: files it wrote (paths) and what each holds
 - `verification`: what it ran and what passed or failed
-- `unproven`: what is not proven yet and why: checks it wrote or guessed itself, causes not found, assumptions; an item leaves only when it is proven, and the agent goes back to every item before it reports the task done
 - `dead_ends`: approaches that failed and why
 - `remaining_plan`: its next steps
 
-and to leave out logs, code and command output. If a pad exists, it asks for an update only when the goal, plan, a key fact or an unproven item changed. The nudge re-arms after each trim. A request that trims sends no nudge, so a single step that jumps past the threshold skips it for that cycle. Nor does a request that cannot reach the tool: the nudge needs `smart_compact_scratchpad` in the request's tools, or, when Claude Code defers MCP tools behind ToolSearch, named in its deferred-tool list.
+and to leave out logs, code and command output. If a pad exists, it asks for an update only when the goal, plan or a key fact changed. The nudge re-arms after each trim. A request that trims sends no nudge, so a single step that jumps past the threshold skips it for that cycle. Nor does a request that cannot reach the tool: the nudge needs `smart_compact_scratchpad` in the request's tools, or, when Claude Code defers MCP tools behind ToolSearch, named in its deferred-tool list.
 
 `CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS=N` (default `0`, off) replaces that single nudge with one after every `N` estimated tokens of new conversation, counted from the last pad write or nudge, whichever is later. The text and placement are the same; each nudge stays on its item, byte for byte, until the next trim. A request that trims, or that carries or awaits the [recap restart](context-management.md#recap-restart) instruction, sends none.
 
@@ -31,17 +30,17 @@ With `CONTEXT_RECAP_RESTART=1` the `CONTEXT_SCRATCHPAD_NUDGE_AT` nudge is off: t
 
 ## Tool
 
-`smart_compact_scratchpad(session_id, command, ...)`, offered unless `CONTEXT_SCRATCHPAD=0`. The commands follow [Anthropic's memory tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool), with seven section fields added:
+`smart_compact_scratchpad(session_id, command, ...)`, offered unless `CONTEXT_SCRATCHPAD=0`. The commands follow [Anthropic's memory tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool), with six section fields added:
 
 | Command | Arguments | Effect |
 | --- | --- | --- |
 | `view` | none | The pad with numbered lines |
-| `update` | any of the seven section fields | Sets each section passed; an omitted one keeps its value, an empty string clears it |
+| `update` | any of the six section fields | Sets each section passed; an omitted one keeps its value, an empty string clears it |
 | `create` | `file_text` or section fields | Replaces the whole pad |
 | `str_replace` | `old_str`, `new_str` | Replaces `old_str`, which must occur exactly once |
 | `insert` | `insert_line`, `insert_text` | Inserts after line `insert_line` (`0` = top) |
 
-The pad holds seven sections. All but `unproven` have the same names and order as ai-collab's session pad ([lib/pad.ts](https://github.com/bcmyguest/ai-collab/blob/main/lib/pad.ts)), so the two share one format (ai-collab's `plan` is `remaining_plan` here, and its runner-owned `constraints` section has no counterpart). Each section holds what the nudge lists, under its cap:
+The pad holds six sections, the same names and order as ai-collab's session pad ([lib/pad.ts](https://github.com/bcmyguest/ai-collab/blob/main/lib/pad.ts)), so the two share one format (ai-collab's `plan` is `remaining_plan` here, and its runner-owned `constraints` section has no counterpart). Each section holds what the nudge lists, under its cap:
 
 | Section | Holds | Cap |
 | --- | --- | --- |
@@ -49,13 +48,12 @@ The pad holds seven sections. All but `unproven` have the same names and order a
 | `facts` | facts and decisions you would otherwise re-discover | 600 |
 | `changes` | files written and what each holds | 400 |
 | `verification` | what was run and what passed or failed | 400 |
-| `unproven` | what is not proven yet, and why | 300 |
 | `dead_ends` | approaches that failed and why | 300 |
 | `remaining_plan` | the next steps | 350 |
 
-The file is the sections rendered as markdown: `## Objective`, `## Facts and decisions`, `## Changes`, `## Verification`, `## Unproven`, `## Dead ends`, `## Remaining plan`, in that order, empty sections omitted, sections separated by a blank line. The total cap is 2,768 characters: the section caps sum to 2,650, and the headings and blank lines add 118, so a pad full in every section fits. `CONTEXT_SCRATCHPAD_MAX_CHARS=N` (500 to 50,000) sets another total, and each section cap becomes `floor(cap × (N − 118) / 2650)`; the MCP server and the proxy (or plugin) each read it from their own environment, so set it for both. An edit whose result would exceed a section cap or the total fails with the sizes and the caps, and leaves the file unchanged. Writes are atomic (temp file and rename). The file is `<store root>/scratchpad/<sid>.md` ([context store](context-store.md#location)).
+The file is the sections rendered as markdown: `## Objective`, `## Facts and decisions`, `## Changes`, `## Verification`, `## Dead ends`, `## Remaining plan`, in that order, empty sections omitted, sections separated by a blank line. The total cap is 2,500 characters: the section caps sum to 2,350, and the headings and blank lines add 104, so a pad full in every section fits. `CONTEXT_SCRATCHPAD_MAX_CHARS=N` (500 to 50,000) sets another total, and each section cap becomes `floor(cap × (N − 150) / 2350)`; the MCP server and the proxy (or plugin) each read it from their own environment, so set it for both. An edit whose result would exceed a section cap or the total fails with the sizes and the caps, and leaves the file unchanged. Writes are atomic (temp file and rename). The file is `<store root>/scratchpad/<sid>.md` ([context store](context-store.md#location)).
 
-Free text still works and old pads lose nothing. `create`'s `file_text` stores the text as given; a pad with no `## ` headings reads as the `facts` section — facts is the catch-all bucket — and an unknown heading keeps its line and its lines, filed under facts. The next `update` re-renders the whole pad under the section headings.
+Free text still works and old pads lose nothing. `create`'s `file_text` stores the text as given; a pad with no `## ` headings reads as the `facts` section — facts is the catch-all bucket — and an unknown heading keeps its line and its lines, filed under facts (`## Unproven`, a section of earlier versions, is one). The next `update` re-renders the whole pad under the section headings.
 
 ## At a trim
 
@@ -64,12 +62,10 @@ The trim note opens with the pad, ahead of the recall instructions (shown inline
 ```text
 Your scratchpad, kept across trims (possibly stale; update it if the goal, plan or a key fact changed):
 <compact-scratchpad>
-...pad text, at most CONTEXT_SCRATCHPAD_MAX_CHARS (2,768) characters...
+...pad text, at most CONTEXT_SCRATCHPAD_MAX_CHARS (2,500) characters...
 </compact-scratchpad>
 [smarter-compact: session ...] ...
 ```
-
-When the pad's `unproven` section has text other than "none" (any case, optional full stop), one sentence follows the block, here and in the [recap restart](context-management.md#recap-restart) note: "The pad lists unproven items: go back to each one before you say the task is done." `verification` is rewritten at each update; `unproven` is a separate field, so an update that omits it keeps the open doubts.
 
 The pad file stays in place, so a later trim shows it again even if the agent never rewrites it. Each trim also saves a copy as `<sid>.<n>.md` (`n` the next free integer), which keeps a record of what each trim carried. An empty or missing pad adds no block. The trim's `events` row records `scratchpad_chars`, the characters of pad the note carried (`NULL` with the flag off; [events](context-store.md#events)). Without the proxy, the [hook-only tier](agents.md#hook-only-tier) returns the pad to the model after the agent's own compaction.
 

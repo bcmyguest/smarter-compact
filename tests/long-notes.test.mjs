@@ -18,7 +18,7 @@ const HAIKU = "claude-haiku-5-5";
 const RECAP_TAG = "<compact-recap-restart>";
 const NUDGE_TAG = "<compact-scratchpad-nudge>";
 const RESULT_CHARS = 5000;
-const LONG_PAD = `## Objective\nfix every bug\n\n## Unproven\n${Array.from({ length: 300 }, (_, k) => `- bug ${k}: cause not found`).join("\n")}`;
+const LONG_PAD = `## Objective\nfix every bug\n\n## Remaining plan\n${Array.from({ length: 300 }, (_, k) => `- bug ${k}: cause not found`).join("\n")}`;
 const TASK = { role: "user", content: [{ type: "text", text: "THE TASK" }] };
 const RECAP = { CONTEXT_RECAP_RESTART: "1" };
 const EVERY = { CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS: "20000" };
@@ -188,7 +188,7 @@ test("a long pad rides ordinary trims whole", withHome(async (home) => {
 }));
 
 test("the MCP server scales the section caps and a pad full in every section fits", withHome(async (home) => {
-  for (const cap of [500, 2768, 12000, 50000]) {
+  for (const cap of [500, 2500, 12000, 50000]) {
     const env = { HOME: home, SMARTER_COMPACT_STATE_DIR: home, CONTEXT_SCRATCHPAD_MAX_CHARS: String(cap) };
     const tool = contextStoreTools(env).at(-1);
     assert.match(tool.description, new RegExp(`At most ${cap} characters in all`));
@@ -197,7 +197,7 @@ test("the MCP server scales the section caps and a pad full in every section fit
     const full = Object.fromEntries(SCRATCHPAD_SECTIONS.map((key) => [key, "x".repeat(caps[key])]));
     const call = (args) => callContextStoreTool("smart_compact_scratchpad", { session_id: SID, ...args }, { env });
     const written = await call({ command: "create", ...full });
-    assert.ok(written.chars <= cap && written.chars > cap - 8, `${written.chars} of ${cap}`);
+    assert.ok(written.chars <= cap && written.chars > cap - 52, `${written.chars} of ${cap}`);
     assert.equal(written.max_chars, cap);
     assert.equal(sessionPadText(env, SID).length, written.chars);
     await assert.rejects(async () => call({ command: "update", facts: "x".repeat(caps.facts + 1) }), /facts would be/);

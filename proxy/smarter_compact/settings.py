@@ -49,7 +49,7 @@ MODEL_TRIM_TO_TOKENS = (
 )
 DEFAULT_SCRATCHPAD_NUDGE_AT = 0.75
 # The pad's cap in characters and the range CONTEXT_SCRATCHPAD_MAX_CHARS accepts; same as plugin/lib/context-store.mjs.
-DEFAULT_SCRATCHPAD_MAX_CHARS = 2768
+DEFAULT_SCRATCHPAD_MAX_CHARS = 2500
 SCRATCHPAD_MAX_CHARS_RANGE = (500, 50000)
 # While the recap instruction is out, a Claude prompt may pass trim_at by this percentage, never past the 200K window
 # less a 32K reply, and for Haiku not past its 100K billing tier. Other models' windows are unknown: no headroom.
@@ -238,7 +238,7 @@ class Settings:
     eviction: bool = False
     eviction_batch: int = DEFAULT_EVICTION_BATCH
     eviction_keep: int = DEFAULT_EVICTION_KEEP
-    # Recap restart replaces the threshold trim: at the threshold the agent is told to write the whole seven-section
+    # Recap restart replaces the threshold trim: at the threshold the agent is told to write the whole six-section
     # pad, and the next request after that write restarts to system prompt + task + pad + newest turn
     # (CONTEXT_RECAP_RESTART=1; needs scratchpad on; docs/context-management.md#recap-restart).
     recap_restart: bool = False
