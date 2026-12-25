@@ -591,6 +591,37 @@ Related papers, all from the last two months:
 
 The livelock paper also stops a session after three compactions without progress. We have not added that.
 
+### Trim timing: a break-even rule, tried and left out
+
+[Mark Now, Sweep Later](https://arxiv.org/abs/2612.28038) removes old results once the cache reads they have cost reach the price of rewriting what follows them. We replayed two untrimmed Haiku sessions from `bench/longrun` (140 and 136 requests, peak 288K and 287K tokens) at cache read 0.1×, cache write 2×, and 5× on prompts past 100K. The replay assumes the agent makes the same calls, so it measures cost only.
+
+| Rule | Cost against never trimming | Trims |
+| --- | --- | --- |
+| Fixed: 95K to 50K (ours) | 0.14× | 5 |
+| Break-even, with the 95K limit | 0.14× | 5 |
+| Break-even alone | 1.05× and 1.13× | 1 |
+| Clear each result once 10 newer ones exist | 1.51× and 1.59× | 80 |
+
+Below 95K the break-even point never arrives, so both limited rules make the same trims. With flat prices, limits of 95K to 250K and cache writes at 1×, 1.25× and 2×, the break-even rule tied the fixed one or cost up to 5% more. We kept the fixed limit.
+
+### More papers, December 2026
+
+Read in full or in the parts cited:
+
+- [Interrogate, Then Read](https://arxiv.org/abs/2612.38798): a small decision model answers typed questions about a tool result, and the agent sees a short card unless a gate asks for the full text. 47% fewer input tokens on web shopping. Coding agents are untested, and cards alone fail where the agent must track state.
+- [MiniMax Code](https://arxiv.org/abs/2612.13801): compacting at 0.6 of the window instead of 0.95 cut cost by 26–28% at the same score, with retrieval on. Without retrieval the score fell from 0.65 to 0.47.
+- [Where the Tokens Go](https://arxiv.org/abs/2612.11850): harness fixes cut tokens by 51% per 12-turn session on Opus 5.5. It names four cache faults: key drift from effort changes, tool-list changes, a self-edited system prompt, an uncached tail.
+- [Remembering Is Not Being Right](https://arxiv.org/abs/2612.11030): compaction with notes ends missed actions, but agents then act on their own wrong notes. Check state at the source.
+
+Abstract only:
+
+- [Residency Is Not Enough](https://arxiv.org/abs/2612.11419): batching history rewrites cuts prefill by 40%; surveys 19 harnesses.
+- [Frames](https://arxiv.org/abs/2612.25352): cache writes are 9.3% of tokens and 54–68% of input spend.
+- [CATCH](https://arxiv.org/abs/2612.15367): searching raw history recovers the needed state in 81–99% of paired tests, against 0–26% when the agent must choose what to keep beforehand. Plain keyword or vector search falls to 14–21% when the query's wording differs.
+- [SWELSP](https://arxiv.org/abs/2612.29124): adding symbol ids to shell output cut API cost by 10–30%.
+- [Self-Context](https://arxiv.org/abs/2612.01681): the agent folds and unfolds its own history.
+- [Just Redefine the Portal](https://arxiv.org/abs/2612.19499): the server hides old tokens without breaking the cache, which cuts uncached prefill by 63–86%. It needs control of the serving engine.
+
 ## More
 
 - [How it works](context-management.md) — trim pipeline
