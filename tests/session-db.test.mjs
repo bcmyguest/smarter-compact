@@ -42,6 +42,22 @@ test("an edited old message re-inserts only that message", () => {
   dropSession(file);
 });
 
+test("calls to the store's own tools keep their message but get no lines", () => {
+  for (const name of ["mcp__smarter-compact__smart_compact_sql", "smarter-compact.smart_compact_search", "context_status"]) {
+    const file = dbFile();
+    openSession(file).sync(store([
+      { role: "user", kind: "text", name: null, text: "[INFO] worker req=1\n[INFO] worker req=2" },
+      { role: "assistant", kind: "tool_use", name, text: '{"sql":"LIKE \'%[INFO] worker%\'"}' },
+      { role: "tool", kind: "tool_result", name, text: "[INFO] worker req=1" },
+      { role: "assistant", kind: "tool_use", name: "Bash", text: '{"command":"grep \'[INFO] worker\' log"}' },
+    ]), null, TS);
+    const hits = (table) => openSession(file).db.prepare(`SELECT count(*) AS n FROM ${table} WHERE text LIKE '%[INFO] worker%'`).get().n;
+    assert.equal(hits("lines"), 3, name);
+    assert.equal(hits("messages"), 4, name);
+    dropSession(file);
+  }
+});
+
 test("repeated identical messages are both stored", () => {
   const file = dbFile();
   const rows = history(2, () => "same");

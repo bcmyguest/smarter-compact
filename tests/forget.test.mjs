@@ -65,6 +65,17 @@ test("forget redacts rows, lines, both indexes, vectors, blobs and the scratchpa
   }
 });
 
+test("forget gives a call to the store's own tools no lines", () => {
+  const { ctx } = root();
+  const file = path.join(ctx, "sessions", "s1.db");
+  const name = "mcp__smarter-compact__smart_compact_search";
+  openSession(file).sync(store([{ role: "assistant", kind: "tool_use", name, text: `{"pattern":"${SECRET}"}` }]), null, TS);
+  forgetText(ctx, SECRET, { sessionIds: ["s1"] });
+  assert.equal(all(file, "SELECT text FROM messages")[0].text, `{"pattern":"${FORGOTTEN}"}`);
+  assert.equal(all(file, "SELECT count(*) AS n FROM lines")[0].n, 0);
+  closeSessions();
+});
+
 test("a request still carrying the original text does not store it again, after a restart too", () => {
   const { ctx } = root();
   const file = seed(ctx);

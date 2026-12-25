@@ -121,6 +121,22 @@ class StoreEveryMessageTests(DbBase):
         self.assertEqual(self.query("SELECT count(*) FROM messages WHERE text = 'same'")[0][0], 3)
         self.assertEqual(self.query("SELECT count(*) FROM messages WHERE text = 'ok'")[0][0], 2)
 
+    def test_own_tool_calls_get_no_lines(self):
+        for name in ("mcp__smarter-compact__smart_compact_sql", "smarter-compact.smart_compact_search", "context_status"):
+            sid = name.rsplit(".", 1)[-1]
+            msgs = [{"role": "user", "content": "[INFO] worker req=1\n[INFO] worker req=2"},
+                    {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": name,
+                                                       "input": {"sql": "LIKE '%[INFO] worker%'"}}]},
+                    {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "[INFO] worker req=1"}]},
+                    {"role": "assistant", "content": [{"type": "tool_use", "id": "t2", "name": "Bash",
+                                                       "input": {"command": "grep '[INFO] worker' log"}}]}]
+            self.run_req(msgs, sid=sid)
+            conn = sqlite3.connect(self.ctx / "sessions" / f"{sid}.db")
+            self.addCleanup(conn.close)
+            hits = "SELECT count(*) FROM {} WHERE text LIKE '%[INFO] worker%'"
+            self.assertEqual(conn.execute(hits.format("lines")).fetchone()[0], 3, name)
+            self.assertEqual(conn.execute(hits.format("messages")).fetchone()[0], 4, name)
+
     def test_lines_fts_schema_and_wal(self):
         self.run_req(history(1))
         self.assertEqual(self.query("PRAGMA user_version")[0][0], sessiondb.SCHEMA_VERSION)

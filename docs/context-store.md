@@ -161,7 +161,7 @@ CREATE TABLE forgotten (message_seq INTEGER PRIMARY KEY REFERENCES messages (seq
 | `messages.trimmed_at_seq` | `seq` of the first row of the cut turn that dropped the row; `NULL` while in context and after a compaction (no cut turn) |
 | `messages.trimmed_at` | When the row left context; `NULL` while in context |
 | `messages.created_at` | When the row was stored. Timestamps are ISO 8601 UTC without fractions (`2026-10-29T17:00:00Z`) |
-| `lines` | One row per `\n`-separated line of `messages.text`, `line_no` from 1, `role` copied from the message |
+| `lines` | One row per `\n`-separated line of `messages.text`, `line_no` from 1, `role` copied from the message. Calls to the store's own tools (`smart_compact_*`, `context_status`) and their results get no rows, so a count never counts its own query; their text stays in `messages`. Rows written by v0.14.0 or earlier keep theirs |
 | `messages_fts`, `lines_fts` | FTS5 (default `unicode61` tokenizer) over `messages.text` and `lines.text`; rowid = `messages.seq` / `lines.id` |
 | `vectors` | Embedding of the head of `messages.text` (first `CONTEXT_EMBEDDING_MAX_CHARS` characters, default 4000) per model: `dim` float32 values, little-endian, in `blob`. `dim = 0` with an empty `blob` marks a row skipped after repeated failures |
 | `events` | One row per trim, fail-open or model call, [below](#events) |
