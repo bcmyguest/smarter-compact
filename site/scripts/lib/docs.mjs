@@ -105,6 +105,13 @@ export const PAGES = [
     description: 'File layout, schema, trim rules, search and SQL.',
   },
   {
+    slug: 'decision-models',
+    source: 'docs/decision-models.md',
+    group: 'Reference',
+    title: 'Small decision models',
+    description: 'Which small models can pick what an agent needs, tested on code and project guides.',
+  },
+  {
     slug: 'context-research',
     source: 'docs/context-research.md',
     group: 'Reference',

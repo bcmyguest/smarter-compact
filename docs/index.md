@@ -20,6 +20,7 @@ The agent searches the store with `smart_compact_search`, `smart_compact_sql`, a
 | [Agents](agents.md) | Proxy trim, in-process trim, or search only, per agent |
 | [How it works](context-management.md) | How trimming works, MCP tools |
 | [Benchmarks](benchmarks.md) | **ContextBench results**: quality, time, cost, prompt cache |
+| [Small decision models](decision-models.md) | Which ones can pick what an agent needs: test results |
 | [Context research](context-research.md) | Related work, design evidence, strict runs through Run E |
 | [Context proxy](context-proxy.md) | LiteLLM proxy, **proxy port**, token estimate |
 | [Context store](context-store.md) | File layout, schema, trim rules, search and SQL |

@@ -613,6 +613,18 @@ Read in full or in the parts cited:
 - [Where the Tokens Go](https://arxiv.org/abs/2612.11850): harness fixes cut tokens by 51% per 12-turn session on Opus 5.5. It names four cache faults: key drift from effort changes, tool-list changes, a self-edited system prompt, an uncached tail.
 - [Remembering Is Not Being Right](https://arxiv.org/abs/2612.11030): compaction with notes ends missed actions, but agents then act on their own wrong notes. Check state at the source.
 
+Trained trimmers and decision models, tested in [Small decision models](decision-models.md):
+
+- [SWE-Pruner](https://arxiv.org/abs/2601.16746): a 0.6B model keeps the lines that match a goal the agent states. The authors report 23–54% fewer tokens on agent tasks. It missed our pass mark.
+- [Squeez](https://arxiv.org/abs/2604.04979): a 2B model returns the shortest block that answers a question about one tool result. The authors report 0.86 recall with 92% of tokens removed. It ranked below our length rule.
+
+Related, not tested here:
+
+- [CoACT](https://arxiv.org/abs/2607.02911): trains a compressor to leave the agent's next action unchanged. 33% fewer tokens on SWE-bench Verified, with success close to the uncompressed agent.
+- [Fast Models, Slow Evidence](https://arxiv.org/abs/2610.02267): 11 agent decisions, one hosted and one open decision model. Both recognised under 40% of contexts that lacked the answer, so skipping retrieval on their word is unsafe.
+- [LLM-as-Jev](https://arxiv.org/abs/2610.02076): ordinary Qwen models, unmodified, match or beat other training-free decision readouts on the same 4B model.
+- [winnow](https://github.com/GhalebDweikat/winnow): a Claude Code hook that hides blocks a decision model scores below 0.1 and keeps the full text for recall.
+
 Abstract only:
 
 - [Residency Is Not Enough](https://arxiv.org/abs/2612.11419): batching history rewrites cuts prefill by 40%; surveys 19 harnesses.
