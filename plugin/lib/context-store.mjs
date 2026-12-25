@@ -25,30 +25,47 @@ export const SCRATCHPAD_MAX_CHARS = 2500;
 /** The default with CONTEXT_RECAP_RESTART on, where the pad is the whole recap. */
 export const RESTART_SCRATCHPAD_MAX_CHARS = 6000;
 const SCRATCHPAD_MAX_CHARS_RANGE = [500, 50000];
+/** What each pad section holds, for the nudge, the recap instruction and the tool; proxy SCRATCHPAD_GLOSS. */
+export const SCRATCHPAD_GLOSS = {
+  objective: "the goal and how it is checked",
+  facts: "facts you would otherwise re-discover (paths, commands, values) and decisions and why",
+  changes: "files you wrote (paths) and what each holds",
+  verification: "what you ran and what passed or failed",
+  dead_ends: "approaches that failed and why",
+  remaining_plan: "your next steps",
+};
+/** The same with CONTEXT_RECAP_RESTART on, where the pad stands in for the turns; proxy RESTART_GLOSS. */
+export const RESTART_GLOSS = {
+  ...SCRATCHPAD_GLOSS,
+  objective: "the goal, how it is checked, and the user's rules and corrections",
+  verification: "what you ran and what passed or failed; which changes are not run yet",
+  remaining_plan: "what you were in the middle of and the exact next action first; then each open item with what you "
+    + "already know about it (the symptom, the suspected place)",
+};
+
+const flagOn = (value) => !["0", "false", "no", "off"].includes(String(value || "0").trim().toLowerCase());
 
 /** True when CONTEXT_RECAP_RESTART is on (default off), with the proxy's flag spelling. */
-export function recapRestartOn(env = process.env) {
-  return !["0", "false", "no", "off"].includes(String(env.CONTEXT_RECAP_RESTART || "0").trim().toLowerCase());
-}
+export const recapRestartOn = (env = process.env) => flagOn(env.CONTEXT_RECAP_RESTART);
 
-/** CONTEXT_SCRATCHPAD_MAX_CHARS when it is plain digits within SCRATCHPAD_MAX_CHARS_RANGE, else null. */
-export function scratchpadSetChars(env = process.env) {
+/** Whether the pad's rules are the restart's: CONTEXT_RECAP_RESTART on and CONTEXT_EVICTION, which replaces it in the proxy, off. */
+export const restartPadOn = (env = process.env) => recapRestartOn(env) && !flagOn(env.CONTEXT_EVICTION);
+
+/** The pad's cap: CONTEXT_SCRATCHPAD_MAX_CHARS when it is plain digits within SCRATCHPAD_MAX_CHARS_RANGE, else the default. */
+export function scratchpadMaxChars(env = process.env) {
   const raw = String(env.CONTEXT_SCRATCHPAD_MAX_CHARS ?? "").trim();
   const value = /^[0-9]{1,9}$/.test(raw) ? Number(raw) : 0;
   const [low, high] = SCRATCHPAD_MAX_CHARS_RANGE;
-  return value >= low && value <= high ? value : null;
+  if (value >= low && value <= high) return value;
+  return restartPadOn(env) ? RESTART_SCRATCHPAD_MAX_CHARS : SCRATCHPAD_MAX_CHARS;
 }
 
-/** The pad's cap: the set value, else the default, which is higher with CONTEXT_RECAP_RESTART on. */
-export function scratchpadMaxChars(env = process.env) {
-  return scratchpadSetChars(env) ?? (recapRestartOn(env) ? RESTART_SCRATCHPAD_MAX_CHARS : SCRATCHPAD_MAX_CHARS);
-}
-
-/** The cap for one session's pad: at least the one the proxy told the agent (trim state pad_cap), so no pad written to it is cut. */
-export function sessionPadChars(env, root, sid) {
-  let asked = 0;
-  try { asked = JSON.parse(fs.readFileSync(path.join(root, "sessions", `${sid}.trim.json`), "utf8")).pad_cap; } catch { /* none recorded */ }
-  return Math.max(scratchpadMaxChars(env), Number.isInteger(asked) ? asked : 0);
+/** The cap a restarting proxy or plugin told this session's agent (trim state pad_cap), 0 when none. */
+export function askedPadChars(root, sid) {
+  try {
+    const asked = JSON.parse(fs.readFileSync(path.join(root, "sessions", `${sid}.trim.json`), "utf8")).pad_cap;
+    return Number.isInteger(asked) ? asked : 0;
+  } catch { return 0; }
 }
 
 /**

@@ -113,15 +113,23 @@ SCRATCHPAD_TOOL = "smart_compact_scratchpad"
 # Heads the pad in every trim note; the pad persists across trims, so it may predate recent work.
 SCRATCHPAD_LABEL = "Your scratchpad, kept across trims (possibly stale; update it if the goal, plan or a key fact changed):"
 _SCRATCHPAD_TOOL_RE = re.compile(r"(?:^|[^a-z0-9])smart_compact_scratchpad$")
-# The six section lines the nudge and the recap instruction both list (docs/scratchpad.md).
-SCRATCHPAD_SECTIONS = (
-    "- objective: the goal and how it is checked\n"
-    "- facts: facts you would otherwise re-discover (paths, commands, values) and decisions and why\n"
-    "- changes: files you wrote (paths) and what each holds\n"
-    "- verification: what you ran and what passed or failed\n"
-    "- dead_ends: approaches that failed and why\n"
-    "- remaining_plan: your next steps\n"
-)
+# What each pad section holds, listed by the nudge, the recap instruction and the MCP tool (docs/scratchpad.md).
+SCRATCHPAD_GLOSS = {
+    "objective": "the goal and how it is checked",
+    "facts": "facts you would otherwise re-discover (paths, commands, values) and decisions and why",
+    "changes": "files you wrote (paths) and what each holds",
+    "verification": "what you ran and what passed or failed",
+    "dead_ends": "approaches that failed and why",
+    "remaining_plan": "your next steps",
+}
+# The same with CONTEXT_RECAP_RESTART on, where the pad stands in for the turns.
+RESTART_GLOSS = {
+    **SCRATCHPAD_GLOSS,
+    "objective": "the goal, how it is checked, and the user's rules and corrections",
+    "verification": "what you ran and what passed or failed; which changes are not run yet",
+    "remaining_plan": ("what you were in the middle of and the exact next action first; then each open item with what you "
+                       "already know about it (the symptom, the suspected place)"),
+}
 # CONTEXT_RECAP_RESTART: what a note must hold when it replaces the turns, and when to write it.
 RECAP_DETAIL = ("For anything unfinished, give the file path, the line number and the exact lines that matter; for each "
                 "finished item, one short line. Never paste long output.")
@@ -406,6 +414,10 @@ def stop_text(trims, limit):
             f"(CONTEXT_STALL_STOP={limit}). Send a new user message to continue.")
 
 
+def _section_lines(gloss):
+    return "".join(f"- {key}: {text}\n" for key, text in gloss.items())
+
+
 def scratchpad_nudge(sid, names, cap=SCRATCHPAD_MAX_CHARS, recap=False):
     """The once-per-trim-cycle nudge to save task state; fixed for a session and tool name (CONTEXT_SCRATCHPAD). recap:
     CONTEXT_RECAP_RESTART, whose notes hold the lines that matter."""
@@ -420,7 +432,7 @@ def scratchpad_nudge(sid, names, cap=SCRATCHPAD_MAX_CHARS, recap=False):
         f"changes=..., verification=..., dead_ends=..., remaining_plan=...){load}: each field is optional and an "
         f"omitted one keeps its value, at most {cap} characters in all. Notes for yourself, "
         f"tersely:\n"
-        f"{SCRATCHPAD_SECTIONS}"
+        f"{_section_lines(RESTART_GLOSS if recap else SCRATCHPAD_GLOSS)}"
         f"{detail} The pad is kept and shown after every trim; update it only when the "
         f"goal, plan or a key fact changed.</compact-scratchpad-nudge>"
     )
@@ -458,7 +470,7 @@ def recap_instruction(sid, names, cap=SCRATCHPAD_MAX_CHARS):
         f"{names['scratchpad']}(session_id=\"{sid}\", command=\"create\", objective=..., facts=..., changes=..., "
         f"verification=..., dead_ends=..., remaining_plan=...){load}, as if starting fresh with only the task and "
         f"the pad in view, at most {cap} characters in all:\n"
-        f"{SCRATCHPAD_SECTIONS}"
+        f"{_section_lines(RESTART_GLOSS)}"
         f"Across the sections, cover: every item of the task still open or not proven, by name; which items you "
         f"checked and the command that checked each; the exact paths, names, commands and error text the next step "
         f"needs; what was in progress and the exact next action. {RECAP_DETAIL} Select what the next steps need. This "

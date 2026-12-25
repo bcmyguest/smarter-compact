@@ -65,6 +65,7 @@ async function registerSearchTools(ctx, { home, env, enabled, directory }) {
           ...(env.CONTEXT_SCRATCHPAD ? { CONTEXT_SCRATCHPAD: env.CONTEXT_SCRATCHPAD } : {}),
           ...(env.CONTEXT_SCRATCHPAD_MAX_CHARS ? { CONTEXT_SCRATCHPAD_MAX_CHARS: env.CONTEXT_SCRATCHPAD_MAX_CHARS } : {}),
           ...(env.CONTEXT_RECAP_RESTART ? { CONTEXT_RECAP_RESTART: env.CONTEXT_RECAP_RESTART } : {}),
+          ...(env.CONTEXT_EVICTION ? { CONTEXT_EVICTION: env.CONTEXT_EVICTION } : {}),
         },
         enabled: true,
       },

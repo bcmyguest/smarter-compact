@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { contextRoot, sanitizeSessionId, sessionPadChars } from "./context-store.mjs";
+import { askedPadChars, contextRoot, sanitizeSessionId, scratchpadMaxChars } from "./context-store.mjs";
 import { scratchpadEnabled } from "./mcp/context-store.mjs";
 
 // Same wrapper the proxy's trim note uses, so the agent reads one shape wherever the pad shows up.
@@ -35,7 +35,7 @@ export function sessionPadText(env = process.env, sessionId) {
   } catch {
     return "";
   }
-  return text.trim().slice(0, sessionPadChars(env, root, sid));
+  return text.trim().slice(0, Math.max(scratchpadMaxChars(env), askedPadChars(root, sid)));
 }
 
 /** The SessionStart(compact) additionalContext: the pad under its wrapper, like the trim note. */

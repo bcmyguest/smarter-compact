@@ -44,7 +44,7 @@ Recap restart (`CONTEXT_RECAP_RESTART=1`, off by default) replaces what a thresh
 - **No headroom:** a request that crosses the threshold already past the bound trims as usual, and the trim note carries the instruction. The restart then rewrites the cache a second time. If the pad is unchanged one turn later (4 when the tool must be loaded first), the due mark clears and the trim stands. A request never loses the task.
 - **Once per crossing:** after a restart the session trims or restarts again only when it crosses the threshold again; the restart uses the trim's per-family threshold.
 
-Needs `CONTEXT_SCRATCHPAD` on (the default). The OpenCode 2 in-process trim mirrors all of it. The pad's default cap is 6,000 characters here instead of 2,500, with the [section caps](scratchpad.md#tool) scaled to match; a value set in `CONTEXT_SCRATCHPAD_MAX_CHARS` wins.
+Needs `CONTEXT_SCRATCHPAD` on (the default). The OpenCode 2 in-process trim mirrors all of it. The pad's default cap is 6,000 characters here instead of 2,500, and a value set in `CONTEXT_SCRATCHPAD_MAX_CHARS` wins. Only the total counts: the [section caps](scratchpad.md#tool) are off. With `CONTEXT_EVICTION=1`, which replaces the restart in the proxy for Anthropic requests, the default stays 2,500 everywhere.
 
 ### Restart pointers
 

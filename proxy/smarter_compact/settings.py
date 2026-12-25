@@ -130,13 +130,14 @@ def _positive_int(env, name, default):
 
 def _scratchpad_max_chars(env):
     """CONTEXT_SCRATCHPAD_MAX_CHARS when it is plain digits within SCRATCHPAD_MAX_CHARS_RANGE, else the default, which
-    is higher with CONTEXT_RECAP_RESTART on."""
+    is higher with CONTEXT_RECAP_RESTART on and CONTEXT_EVICTION, which replaces the restart, off."""
     raw = str(env.get("CONTEXT_SCRATCHPAD_MAX_CHARS", "")).strip()
     value = int(raw) if re.fullmatch(r"[0-9]{1,9}", raw) else 0
     low, high = SCRATCHPAD_MAX_CHARS_RANGE
     if low <= value <= high:
         return value
-    return RESTART_SCRATCHPAD_MAX_CHARS if _flag(env, "CONTEXT_RECAP_RESTART", "0") else DEFAULT_SCRATCHPAD_MAX_CHARS
+    restarts = _flag(env, "CONTEXT_RECAP_RESTART", "0") and not _flag(env, "CONTEXT_EVICTION", "0")
+    return RESTART_SCRATCHPAD_MAX_CHARS if restarts else DEFAULT_SCRATCHPAD_MAX_CHARS
 
 
 def _flag(env, name, default="1"):

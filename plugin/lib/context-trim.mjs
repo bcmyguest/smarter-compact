@@ -15,7 +15,7 @@ import { embeddingEndpoint } from "./local-embedding.mjs";
 import {
   LEDGER_HEAD, LEDGER_MAX, POINTERS_MAX_CHARS, REUSE_PREFIX, coreId, effects, ledgerBlock, nudgeLine, pointers, reduceLog, runOutcome, testCommand, walk,
 } from "./context-ledger.mjs";
-import { SCRATCHPAD_MAX_CHARS, contextRoot, recapRestartOn, sanitizeSessionId, scratchpadMaxChars } from "./context-store.mjs";
+import { SCRATCHPAD_MAX_CHARS, RESTART_GLOSS, SCRATCHPAD_GLOSS, contextRoot, recapRestartOn, sanitizeSessionId, scratchpadMaxChars } from "./context-store.mjs";
 import { blobRef, chain, dropSession, openSession, scheduleEmbedding, storeSettings } from "./session-db.mjs";
 
 const SURROGATE_RE = /[\uD800-\uDFFF]/;
@@ -122,13 +122,6 @@ const SCRATCHPAD_TOOL = "smart_compact_scratchpad";
 // Heads the pad in every trim note; same as SCRATCHPAD_LABEL in proxy core.py.
 export const SCRATCHPAD_LABEL = "Your scratchpad, kept across trims (possibly stale; update it if the goal, plan or a key fact changed):";
 const SCRATCHPAD_TOOL_RE = /(?:^|[^a-z0-9])smart_compact_scratchpad$/;
-/** The six section lines the nudge and the recap instruction both list; proxy SCRATCHPAD_SECTIONS. */
-export const SCRATCHPAD_SECTIONS = "- objective: the goal and how it is checked\n"
-  + "- facts: facts you would otherwise re-discover (paths, commands, values) and decisions and why\n"
-  + "- changes: files you wrote (paths) and what each holds\n"
-  + "- verification: what you ran and what passed or failed\n"
-  + "- dead_ends: approaches that failed and why\n"
-  + "- remaining_plan: your next steps\n";
 /** What a note must hold when it replaces the turns, and when to write it; proxy RECAP_DETAIL, RECAP_SAME_STEP. */
 const RECAP_DETAIL = "For anything unfinished, give the file path, the line number and the exact lines that matter; for each "
   + "finished item, one short line. Never paste long output.";
@@ -1597,6 +1590,8 @@ export function stallText(sid, trims, names = LEGACY_RECALL_NAMES) {
     + "blocking you.";
 }
 
+const sectionLines = (gloss) => Object.entries(gloss).map(([key, text]) => `- ${key}: ${text}\n`).join("");
+
 /** The once-per-trim-cycle nudge to save task state (recap: CONTEXT_RECAP_RESTART); same text as scratchpad_nudge in proxy core.py. */
 export function scratchpadNudge(sid, names, cap = SCRATCHPAD_MAX_CHARS, recap = false) {
   const load = names.scratchpadLoad ? ` (load it first by calling ${names.scratchpadLoad})` : "";
@@ -1606,7 +1601,7 @@ export function scratchpadNudge(sid, names, cap = SCRATCHPAD_MAX_CHARS, recap = 
     + `Write them with ${names.scratchpad}(session_id="${sid}", command="update", objective=..., facts=..., `
     + "changes=..., verification=..., dead_ends=..., remaining_plan=...)" + load + ": each field is optional and an "
     + `omitted one keeps its value, at most ${cap} characters in all. Notes for yourself, tersely:\n`
-    + SCRATCHPAD_SECTIONS
+    + sectionLines(recap ? RESTART_GLOSS : SCRATCHPAD_GLOSS)
     + `${recap ? RECAP_DETAIL : "No logs, code or command output."} `
     + "The pad is kept and shown after every trim; update it only when the "
     + "goal, plan or a key fact changed.</compact-scratchpad-nudge>";
@@ -1639,7 +1634,7 @@ export function recapInstruction(sid, names, cap = SCRATCHPAD_MAX_CHARS) {
     + `${names.scratchpad}(session_id="${sid}", command="create", objective=..., facts=..., changes=..., `
     + "verification=..., dead_ends=..., remaining_plan=...)" + load + ", as if starting fresh with only the task and "
     + `the pad in view, at most ${cap} characters in all:\n`
-    + SCRATCHPAD_SECTIONS
+    + sectionLines(RESTART_GLOSS)
     + "Across the sections, cover: every item of the task still open or not proven, by name; which items you "
     + "checked and the command that checked each; the exact paths, names, commands and error text the next step "
     + `needs; what was in progress and the exact next action. ${RECAP_DETAIL} Select what the next steps need. This `
