@@ -64,8 +64,8 @@ const SCRATCHPAD_HEADINGS = {
 // One section's default cap on a written value; the caps sum to 2,350 and the headings and blank lines (104) fit inside the rest of SCRATCHPAD_MAX_CHARS.
 const SCRATCHPAD_SECTION_MAX = { objective: 300, facts: 600, changes: 400, verification: 400, dead_ends: 300, remaining_plan: 350 };
 const SCRATCHPAD_SECTION_SUM = Object.values(SCRATCHPAD_SECTION_MAX).reduce((a, b) => a + b);
-// A section's closing tag, or </parameter>, then only whitespace up to a section's opening tag or the end of the text.
-const SCRATCHPAD_SEAM = ((names) => new RegExp(`</(?:(${names})|parameter)>\\s*(?:<(?:(${names})|parameter name="(${names})")>|$)`, "g"))(
+// A section's closing tag, or </parameter>, then a line break before a section's opening tag, or the end of the text.
+const SCRATCHPAD_SEAM = ((names) => new RegExp(`</(?:(${names})|parameter)>(?:[^\\S\\n]*\\n\\s*<(?:(${names})|parameter name="(${names})")>|\\s*$)`, "g"))(
   SCRATCHPAD_SECTIONS.join("|"));
 // What each section holds; the tool schema and the nudge teach the same list.
 const SCRATCHPAD_GLOSS = {
@@ -865,6 +865,9 @@ function splitField(key, text) {
   return pieces;
 }
 
+/** Whether text already has part as whole lines; an empty part always is. */
+const holdsLines = (text, part) => !part.trim() || `\n${text.trim()}\n`.includes(`\n${part.trim()}\n`);
+
 /** args with each section a field ran on into (</facts><changes>…) as its own field, and those sections' names. A section also given as a field keeps that text first; different text goes after it. */
 function separateSections(args) {
   const fields = { ...args };
@@ -879,7 +882,7 @@ function separateSections(args) {
     const body = text.trim();
     const given = fields[key];
     if (given === undefined) fields[key] = body;
-    else if (typeof given === "string" && body && body !== given.trim()) fields[key] = `${given.trim()}\n${body}`.trim();
+    else if (typeof given === "string" && !holdsLines(given, body)) fields[key] = holdsLines(body, given) ? body : `${given.trim()}\n${body}`;
   }
   return { fields, separated: SCRATCHPAD_SECTIONS.filter((key) => moved.some(([name]) => name === key)) };
 }

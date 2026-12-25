@@ -166,6 +166,18 @@ test("the section caps apply after sections are separated", withHome(async (home
     /changes would be 401 characters, over its 400 cap; unchanged/);
 }));
 
+test("run-on text that already holds the section's own field is stored once", withHome(async (home) => {
+  await call(home, { command: "create", facts: "f</facts>\n<changes>a.mjs\nb.mjs</changes>", changes: "a.mjs" });
+  assert.equal(readPad(home), padOf({ facts: "f", changes: "a.mjs\nb.mjs" }));
+}));
+
+test("a field of closing tags and blank lines is scanned in linear time", withHome(async (home) => {
+  const facts = `</facts>${"\n".repeat(49_000)}x`;
+  const started = performance.now();
+  await assert.rejects(call(home, { command: "create", facts }), /over its 600 cap/);
+  assert.ok(performance.now() - started < 500);
+}));
+
 test("a closing tag that ends its own field is dropped without a note", withHome(async (home) => {
   const result = await call(home, { command: "create", remaining_plan: "next</remaining_plan>\n" });
   assert.equal(readPad(home), padOf({ remaining_plan: "next" }));
@@ -176,6 +188,7 @@ test("other tags stay in the field untouched", withHome(async (home) => {
   for (const facts of [
     "parse <name> and <file>a.xml</file>, then <changes>x</changes>",
     "the reply ends with </facts>",
+    "Haiku runs fields on, e.g. </facts> <changes> inline",
     "a </facts> in a sentence, then <changes>",
     "wrong section closes</changes>\n<verification>v",
     "the same section opens</facts>\n<facts>again",
@@ -195,7 +208,7 @@ test("other tags stay in the field untouched", withHome(async (home) => {
 
 test("a section also given as its own field keeps that text first and loses neither", withHome(async (home) => {
   for (const command of ["create", "update"]) {
-    for (const [changes, want] of [["mine", "mine\nrun on"], ["run on", "run on"], ["", "run on"]]) {
+    for (const [changes, want] of [["mine", "mine\nrun on"], ["run on", "run on"], ["", "run on"], ["first\nrun on", "first\nrun on"], ["rerun on T12", "rerun on T12\nrun on"], ["run", "run\nrun on"]]) {
       const result = await call(home, { command, facts: "f</facts>\n<changes>run on</changes>", changes });
       assert.equal(readPad(home), padOf({ facts: "f", changes: want }));
       assert.match(result.note, /saved changes separately/);
