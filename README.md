@@ -14,11 +14,16 @@ The agent searches the store with `smart_compact_search`, `smart_compact_sql`, a
 
 **Learn more:** [How it works](https://bcmyguest.github.io/smarter-compact/context-management/) · [Benchmarks](https://bcmyguest.github.io/smarter-compact/benchmarks/) · [Context proxy & port](https://bcmyguest.github.io/smarter-compact/context-proxy/) · [Context store](https://bcmyguest.github.io/smarter-compact/context-store/) · [Roadmap](https://bcmyguest.github.io/smarter-compact/roadmap/)
 
-**Benchmarks:** On [ContextBench](https://github.com/RulinShao/ContextBench) ([paper](https://arxiv.org/abs/2609.37725), [dataset](https://huggingface.co/datasets/context-language-model/ContextBench)) with Haiku 5.5, smart compaction cost 85% less than keeping everything, averaged over four task sizes (v0.9.0, 2026-11-09). In long bug-fixing sessions it cost $0.19 against $1.43 for Claude Code's default settings, and fixed 140 bugs of 148 against 146. If you set Claude Code to compact below 100K, Claude Code is still cheaper: $0.17 a session against $0.20 ([sessions](https://bcmyguest.github.io/smarter-compact/benchmarks/#long-sessions-that-return-to-the-same-files-2026-12-24)). For agents without file or shell tools, Smarter Compact answered 288 of 288 recall questions; native compaction answered 14 under 100K and 89 with a 250K window ([three tests](https://bcmyguest.github.io/smarter-compact/benchmarks/#recap-restart-recall-bug-fixing-and-early-instructions-2026-12-25)). [Tables and charts](https://bcmyguest.github.io/smarter-compact/benchmarks/) · [Methods and caveats](https://bcmyguest.github.io/smarter-compact/context-research/#deviations-from-the-pre-registration).
+**Benchmarks:** On [ContextBench](https://github.com/RulinShao/ContextBench) tasks ([paper](https://arxiv.org/abs/2609.37725)) with Haiku 5.5, Smarter Compact answered 288 of 288 questions about earlier details. Claude Code's own compaction answered 89 with a 250K window, at 4.5 times the cost, and 14 when held under 100K. Agents had no file or shell tools there.
 
 <p align="center">
-<img src="docs/media/contextbench-savings.png" alt="Average cost saving 85%: paired cost of Smarter Compact relative to keep everything, kv-store R4000 −86%, log-triage L1600 −68%, L6400 −90%, L12800 −94%; log-task score +0.46" width="720" />
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/media/contextbench-head-to-head-dark.png" />
+<img src="docs/media/contextbench-head-to-head.png" alt="Right answers of 288 and cost per session: Claude Code with a 250K window 89, $1.01; Claude Code under 100K 14, $0.18; Smarter Compact, this version 288, $0.22" width="720" />
+</picture>
 </p>
+
+In long bug-fixing sessions, where everything stays in files, it fixed about as many bugs as Claude Code with a 250K window (286 against 288 of 298) for 75% less. Claude Code held under 100K costs less than Smarter Compact there: $0.17 a session against $0.21, or $0.19 against $0.21 without one Claude Code session that stopped early. [Tables, charts and limits](https://bcmyguest.github.io/smarter-compact/benchmarks/).
 
 After a restart, a `[smarter-compact: …]` note opens the context and says how to search the older turns. If the agent writes no scratchpad, older turns are trimmed instead and a similar note marks the gap.
 

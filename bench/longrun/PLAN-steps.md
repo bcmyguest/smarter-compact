@@ -30,3 +30,6 @@ Every session counts. One run; the text is not tuned on these tasks afterwards.
 The sessions above ran before the sub-agent fix. The same eight tasks (arm `release`) and the 12 recall sessions, seeds 48 to 50 (arm `steps2+restart`),
 run once more on the merged code. These numbers replace the earlier ones for "this version" in the docs, whether better or worse. Every session counts;
 the earlier rows stay in results.tsv.
+
+**Outcome:** bug fixing 286 of 298 at $0.208 a session with 133 requests, 2 tests broken in one session; recall 288 of 288 at $0.223. Every reset in the
+bug-fixing sessions was a restart.

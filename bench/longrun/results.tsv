@@ -81,3 +81,11 @@ s6-steps	steps	s6	0	7.0	32	37	0	146	125	4084	2183	0	97930	0.182	success
 s7-steps	steps	s7	0	9.9	36	37	0	195	152	3730	1594	0	98994	0.227	success
 s8-steps	steps	s8	0	11.8	34	38	0	154	118	2724	1263	0	97790	0.197	success
 s9-steps	steps	s9	0	11.4	38	38	0	171	124	3134	1422	1	97481	0.201	success
+s1-release	release	s1	0	7.9	36	37	0	140	100	3188	1528	0	98015	0.147	success
+s2-release	release	s2	0	9.4	34	37	0	210	122	6062	3891	0	98338	0.233	success
+s3-release	release	s3	0	8.8	36	37	0	194	140	3144	1252	0	97372	0.206	success
+s5-release	release	s5	0	9.5	35	37	0	196	156	3148	1481	0	97296	0.232	success
+s6-release	release	s6	0	9.2	36	37	0	211	160	3980	2019	0	98964	0.23	success
+s7-release	release	s7	0	8.7	36	37	0	168	127	3700	1594	0	99038	0.199	success
+s8-release	release	s8	0	8.9	37	38	0	184	137	3960	2110	0	99778	0.219	success
+s9-release	release	s9	0	8.1	36	38	2	146	120	4540	2423	0	97888	0.194	success

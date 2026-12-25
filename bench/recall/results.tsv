@@ -47,3 +47,15 @@ log-L1600-s50-native250	native250	log-L1600-s50	13	24	0.532	139	167169	0	0	302	d
 log-L6400-s48-native250	native250	log-L6400-s48	7	24	0.990	143	214738	1	0	146	done
 log-L6400-s49-native250	native250	log-L6400-s49	8	24	0.960	143	216431	1	0	133	done
 log-L6400-s50-native250	native250	log-L6400-s50	4	24	0.959	143	216607	1	0	156	done
+kv-R4000-s48-steps2+restart	steps2+restart	kv-R4000-s48	24	24	0.183	108	98804	5	46	144	done
+kv-R4000-s49-steps2+restart	steps2+restart	kv-R4000-s49	24	24	0.174	89	99384	5	26	111	done
+kv-R4000-s50-steps2+restart	steps2+restart	kv-R4000-s50	24	24	0.176	92	99787	5	28	151	done
+log-L12800-s48-steps2+restart	steps2+restart	log-L12800-s48	24	24	0.392	300	98617	10	40	368	done
+log-L12800-s49-steps2+restart	steps2+restart	log-L12800-s49	24	24	0.384	294	99279	9	33	367	done
+log-L12800-s50-steps2+restart	steps2+restart	log-L12800-s50	24	24	0.355	293	98790	9	34	292	done
+log-L1600-s48-steps2+restart	steps2+restart	log-L1600-s48	24	24	0.131	160	97894	1	22	160	done
+log-L1600-s49-steps2+restart	steps2+restart	log-L1600-s49	24	24	0.131	161	99415	1	23	158	done
+log-L1600-s50-steps2+restart	steps2+restart	log-L1600-s50	24	24	0.134	161	98562	1	24	216	done
+log-L6400-s48-steps2+restart	steps2+restart	log-L6400-s48	24	24	0.206	172	98931	4	30	189	done
+log-L6400-s49-steps2+restart	steps2+restart	log-L6400-s49	24	24	0.202	170	98951	5	28	208	done
+log-L6400-s50-steps2+restart	steps2+restart	log-L6400-s50	24	24	0.209	174	98814	4	32	203	done

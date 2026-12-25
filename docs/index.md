@@ -8,7 +8,7 @@
 </video>
 </p>
 
-On ContextBench with Haiku 5.5 it cost **85% less** than keeping everything, averaged over four task sizes, and scored higher on the log tasks. [Results](benchmarks.md).
+On ContextBench tasks with Haiku 5.5 it answered **288 of 288** questions about earlier details. Claude Code's own compaction answered 89 with a 250K window, at 4.5 times the cost. Agents had no file or shell tools there. [Results and limits](benchmarks.md).
 
 The agent searches the store with `smart_compact_search`, `smart_compact_sql`, and `smart_compact_get` when it needs a detail back. The cut stays put on later requests, so the prompt cache keeps hitting.
 
