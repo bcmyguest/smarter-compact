@@ -147,13 +147,27 @@ CHAINS = [
 ]
 # (command, output, the test line it leaves).
 TEST_LINES = [
-    ("cd /w && npm test 2>&1 | tail -5", "2 passed in 1s", "passed: npm test"),
-    ("A=1 pytest -q a.py 2>/dev/null | grep -v x | head", "1 failed in 1s", "failed: A=1 pytest -q a.py"),
-    ("pytest a.py; pytest b.py 2>&1 | tail -1", "1 passed in 1s", "passed, one result for 2 runs: pytest a.py; pytest b.py"),
+    ("cd /w && npm test 2>&1 | tail -5", "2 passed in 1s", "passed: npm test | tail -5"),
+    ("A=1 pytest -q a.py 2>/dev/null | grep -v x | head", "1 failed in 1s", "failed: A=1 pytest -q a.py | grep -v x | head"),
+    ("pytest a.py; pytest b.py 2>&1 | tail -1", "1 passed in 1s", "result unclear, one result for 2 runs: pytest a.py; pytest b.py | tail -1"),
+    ("pytest a.py; pytest b.py", "1 passed in 1s", "passed, one result for 2 runs: pytest a.py; pytest b.py"),
     ("for n in 1 2; do pytest t$n.py; done", "1 passed in 1s", "passed, one result for several runs: pytest t$n.py"),
     ('cd "$PKG" && pytest -q', "5 passed in 1s", "passed: pytest -q (directory unknown)"),
     ("(cd a && pytest -q 2>&1)", "5 passed in 1s", "passed: pytest -q (directory unknown)"),
-    ("(cd a && pytest -q) 2>&1 | tail -1", "5 passed in 1s", "passed: pytest -q (directory unknown)"),
+    ("(cd a && pytest -q) 2>&1 | tail -1", "5 passed in 1s", "passed: pytest -q | tail -1 (directory unknown)"),
+    # A filter can hide the failures: passed needs a summary that would show them.
+    ("npm test 2>&1 | grep '^# pass'", "# pass 57", "result unclear: npm test | grep '^# pass'"),
+    ("npm test 2>&1 | grep -E '^# (pass|fail)'", "# pass 57\n# fail 0", "passed: npm test | grep -E '^# (pass|fail)'"),
+    ("npm test | tail -3", "# pass 57\n# fail 3", "failed: npm test | tail -3"),
+    ("go test ./... | grep ok", "ok  \tx/a\t0.1s", "result unclear: go test ./... | grep ok"),
+    ("go test ./...", "ok  \tx/a\t0.1s", "passed: go test ./..."),
+    ("cargo test | grep result", "test result: ok. 3 passed; 0 failed; 0 ignored", "passed: cargo test | grep result"),
+    ("python3 -m unittest 2>&1 | tail -3", "Ran 3 tests in 0.1s\n\nOK", "passed: python3 -m unittest | tail -3"),
+    ("npx jest | grep Tests:", "Tests:       3 passed, 3 total", "result unclear: npx jest | grep Tests:"),
+    ("npx jest | tail -4", "Test Suites: 1 passed, 1 total\nTests:       3 passed, 3 total", "passed: npx jest | tail -4"),
+    ("npm test | awk '/pass/'", "# pass 5", "result unclear: npm test | awk '/pass/'"),
+    ("npm test | tee log", "# pass 5", "passed: npm test"),
+    ("npm test > log 2>&1; grep pass log", "# pass 5", "result unclear: npm test > log"),
 ]
 # Results of calls that did not run, or were stopped: Claude Code 2.1.229 to 2.1.353, Codex 0.173.0, OpenCode 2.2.5.
 REFUSED = [
@@ -410,7 +424,7 @@ class RecapRestartTests(Base):
         note = view[0]["content"][0]["text"]
         self.assertIn("Files written:\n- /w/src/b.py\n- /w/src/a.py\n"
                       "Latest test results:\n- failed, files edited since: npm test\n"
-                      "- passed, files edited since: python3 -m pytest -q tests/test_a.py\n"
+                      "- passed, files edited since: python3 -m pytest -q tests/test_a.py | tail -3\n"
                       "Files read:\n- README.md: whole\n- /w/src/a.py: lines 40-60 (edited since)\n", note)
         # Commands and paths are in assistant rows, which the search skips by default.
         self.assertIn(f'(session_id="{SID}", query="<words from the line>", role="all", context=1)', note)
@@ -668,7 +682,7 @@ class RecapRestartTests(Base):
         for command, out, want in FAILED:
             self.assertEqual(listed([bash(command, out, True)])[0].split("\n")[1:], want, (command, out))
 
-    def test_a_test_line_drops_the_cd_and_output_filters(self):
+    def test_a_test_line_drops_the_cd_and_names_the_filter(self):
         for command, out, want in TEST_LINES:
             self.assertTrue(listed([bash(command, out)])[0].endswith(f"Latest test results:\n- {want}"), command)
         for calls in (APART, APART[::-1]):
@@ -676,7 +690,7 @@ class RecapRestartTests(Base):
             self.assertEqual(set(text.split("results:\n")[1].split("\n")),
                              {"- failed: pytest -q", "- passed: pytest -q (directory unknown)"})
         text, _ = listed([bash(f"cd /{d} && npm test | tail -{k}", "1 passed in 1s") for k, d in enumerate("aab", 1)])
-        self.assertTrue(text.endswith("results:\n- passed: npm test (in /b)\n- passed: npm test (in /a)"), text)
+        self.assertTrue(text.endswith("results:\n- passed: npm test | tail -3 (in /b)\n- passed: npm test | tail -2 (in /a)"), text)
 
     def test_a_write_under_an_unknown_directory_is_marked(self):
         text, _ = listed([bash('cd "$D" && echo x > out.txt'), bash('cd "$D" && echo x > /w/b.txt')])

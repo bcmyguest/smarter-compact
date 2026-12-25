@@ -315,7 +315,7 @@ test("the restart note lists files and test results, unchanged by later work", w
   assert.equal(events(home, "recap_restart").length, 1);
   const note = view[0].content[0].text;
   assert.ok(note.includes("Files written:\n- /w/src/b.py\n- /w/src/a.py\n"
-    + `Latest test results:\n- failed, files edited since: npm test\n- passed, files edited since: python3 -m pytest -q tests/test_a.py\n`
+    + `Latest test results:\n- failed, files edited since: npm test\n- passed, files edited since: python3 -m pytest -q tests/test_a.py | tail -3\n`
     + "Files read:\n- README.md: whole\n- /w/src/a.py: lines 40-60 (edited since)\n"), note);
   assert.ok(note.includes('query="<words from the line>", role="all", context=1)'));
   for (const output of ["SECRET-OUTPUT", "in 0.10s", "line 41 of the file"]) assert.ok(!note.includes(output));

@@ -102,6 +102,9 @@ const REFUSED_RE = new RegExp("^(?:<tool_use_error>|The user doesn't want to (?:
   + "|(?:A )?PreToolUse(?::\\S+)? hook |\\[Tool call (?:skipped|not completed|did not complete|interrupted)|\\[Request interrupted by user"
   + "|(?:exec command|patch) rejected|exec_command failed|aborted (?:by user|before dispatch)|Wall time: [0-9.]+ seconds\\naborted by user"
   + "|Permission denied: )");
+/** A passing outcome that would show failures too: a count of 0, or a summary line that names any (ledger._FULL_RE). */
+const FULL_RE = new RegExp("passed[^;]* in [0-9.]+s|Ran [0-9]+ tests? in [0-9.]+s; OK| 0 failed|fail 0|Failures: 0"
+  + "|Test (?:Suites|Files):? [^;]*; Tests:? ");
 const EXIT_LINE_RE = /(^|\n)Exit code [1-9][0-9]*(?=\r?\n|$)/g;
 const SHELL_META = "|;&><`$\n";
 // evict.py read_only.
@@ -773,12 +776,20 @@ function chainedReads(parts, folder) {
   return out;
 }
 
-/** [the test commands among parts without redirections of errors, whether one is in a loop] (ledger._test_runs). */
+/** command without the redirections of errors and unmatched ) at its end (ledger._unquiet). */
+function unquiet(command) {
+  let out = strip(command, " \t");
+  for (let m; (m = QUIET_RE.exec(out)) && (m[0] !== ")" || out.split(")").length > out.split("(").length);) out = strip(out.slice(0, m.index), " \t");
+  return out;
+}
+
+/** [[[test command, the same with the filters its output goes through]], whether one is in a loop, whether output may be hidden] (ledger._test_runs). */
 function testRuns(parts) {
   const runs = [];
   let depth = 0;
   let loop = false;
-  for (let [, command] of parts) {
+  let partial = false;
+  for (let [k, [, command]] of parts.entries()) {
     for (let m; (m = LEAD_WORDS_RE.exec(command));) {
       if (m[0].startsWith("do")) depth += 1;
       command = command.slice(m[0].length);
@@ -790,14 +801,15 @@ function testRuns(parts) {
     if (command.slice(0, found.index + 1).includes("(") || cpLen(command) > POINTER_MAX_CHARS) {
       command = command.slice(found.index).replace(/^[ \t\n;&|(/]+/, "");
     }
-    command = strip(command, " \t");
-    for (let m; (m = QUIET_RE.exec(command)) && (m[0] !== ")" || command.split(")").length > command.split("(").length);) {
-      command = strip(command.slice(0, m.index), " \t");
-    }
-    runs.push(command);
+    const end = parts.findIndex(([op], j) => j > k && !PIPES.has(op));
+    const filters = parts.slice(k + 1, end < 0 ? parts.length : end).map(([, c]) => c)
+      .filter((c) => !["tee", "cat"].includes(split(c)[0])).map(unquiet);
+    partial ||= filters.length > 0 || !(argv(parts[k][1])?.[2] ?? true);
+    command = unquiet(command);
+    runs.push([command, [command, ...filters].join(" | ")]);
     loop ||= depth > 0;
   }
-  return [runs, loop];
+  return [runs, loop, partial];
 }
 
 /** The paths a failed command wrote for certain: before its only test run, whose summary is in text (ledger._proven_writes). */
@@ -844,13 +856,15 @@ function recorded(steps) {
       labels.delete(label);
       labels.set(label, (written.get(path) ?? 0) - (late ? 1 : 0));
     }
-    const [commands, loop] = found.some((e) => e[0] === "test") ? testRuns(parts) : [[], false];
-    if (commands.length) {
-      const several = loop ? "several" : commands.length;
-      const command = [...new Set(commands)].join("; ");
+    const [tests, loop, partial] = found.some((e) => e[0] === "test") ? testRuns(parts) : [[], false, false];
+    if (tests.length) {
+      const several = loop ? "several" : tests.length;
+      const [command, shown] = [0, 1].map((i) => [...new Set(tests.map((names) => names[i]))].join("; "));
+      let result = verdict(text, isError, parts.length === 1);
+      if (result === "passed" && partial && (several !== 1 || !FULL_RE.test(runOutcome(text)[0]))) result = "result unclear";
       const key = JSON.stringify([folder, command]);
       runs.delete(key);
-      runs.set(key, { folder, command, shared: several !== 1 ? `, one result for ${several} runs` : "", verdict: verdict(text, isError, parts.length === 1),
+      runs.set(key, { folder, command, shown, shared: several !== 1 ? `, one result for ${several} runs` : "", verdict: result,
         at: sumOf(written.values()) });
     }
   }
@@ -905,9 +919,9 @@ export function pointers(steps, search) {
   const { written: files, reads: ranges, runs } = recorded(steps);
   const edits = sumOf(files.values());
   const written = [...files.keys()].reverse().map((p) => `- ${oneLine(p)}`);
-  const tests = [...runs].reverse().map(({ folder, command, shared, verdict: result, at }) => {
+  const tests = [...runs].reverse().map(({ folder, command, shown, shared, verdict: result, at }) => {
     const where = folder === null ? UNKNOWN_DIR : folder && runs.filter((r) => r.command === command).length > 1 ? ` (in ${oneLine(folder)})` : "";
-    return `- ${result}${shared}${at < edits ? ", files edited since" : ""}: ${oneLine(command)}${where}`;
+    return `- ${result}${shared}${at < edits ? ", files edited since" : ""}: ${oneLine(shown)}${where}`;
   });
   const reads = [...ranges].reverse().map(([path, labels]) => {
     const shown = [...labels].reverse().map(([label, at]) => label + (at < (files.get(path) ?? 0) ? " (edited since)" : ""));
