@@ -23,3 +23,15 @@ log-L6400-s49-current	main16	log-L6400-s49	24	24	0.194	165	95024	4	24	189	done
 log-L6400-s49-native	native	log-L6400-s49	2	24	0.166	143	93090	4	0	201	done
 log-L6400-s50-current	main16	log-L6400-s50	24	24	0.201	172	94991	4	29	173	done
 log-L6400-s50-native	native	log-L6400-s50	2	24	0.166	143	93860	4	0	178	done
+kv-R4000-s48-lean	lean4+restart	kv-R4000-s48	24	24	0.176	92	99536	5	28	110	done
+kv-R4000-s49-lean	lean4+restart	kv-R4000-s49	24	24	0.175	91	99400	5	27	109	done
+kv-R4000-s50-lean	lean4+restart	kv-R4000-s50	24	24	0.177	93	99576	5	29	117	done
+log-L12800-s48-lean	lean4+restart	log-L12800-s48	24	24	0.354	294	98681	9	32	276	done
+log-L12800-s49-lean	lean4+restart	log-L12800-s49	24	24	0.420	328	99332	10	66	383	done
+log-L12800-s50-lean	lean4+restart	log-L12800-s50	24	24	0.387	295	99159	9	33	334	done
+log-L1600-s48-lean	lean4+restart	log-L1600-s48	24	24	0.174	160	98273	1	20	247	done
+log-L1600-s49-lean	lean4+restart	log-L1600-s49	24	24	0.130	157	97995	1	19	156	done
+log-L1600-s50-lean	lean4+restart	log-L1600-s50	24	24	0.131	160	98278	1	21	159	done
+log-L6400-s48-lean	lean4+restart	log-L6400-s48	24	24	0.212	176	98616	5	33	191	done
+log-L6400-s49-lean	lean4+restart	log-L6400-s49	24	24	0.204	167	98877	4	24	174	done
+log-L6400-s50-lean	lean4+restart	log-L6400-s50	24	24	0.199	167	98451	4	25	178	done
