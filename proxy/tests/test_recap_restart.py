@@ -651,8 +651,12 @@ class RecapRestartTests(Base):
                    {"role": "tool", "tool_call_id": "c1", "content": "1 passed in 1s"}],
                "aresponses": [{"type": "function_call", "call_id": "c1", "name": "Bash", "arguments": json.dumps(run)},
                               {"type": "function_call_output", "call_id": "c1", "output": "1 passed in 1s"}]}
-        for shape, user in say.items():
-            self.ctx = Path(self.tmp.name) / shape
+        local = [{"type": "local_shell_call", "call_id": "c1", "status": "completed",
+                  "action": {"type": "exec", "command": ["bash", "-lc", run["command"]], "env": {}}},
+                 {"type": "local_shell_call_output", "call_id": "c1", "output": "1 passed in 1s"}]
+        for shape, calls in (*ran.items(), ("aresponses", local)):
+            user = say[shape]
+            self.ctx = Path(self.tmp.name) / f"{shape}{calls is local}"
             key = "input" if shape == "aresponses" else "messages"
 
             def answer(t):
@@ -667,7 +671,7 @@ class RecapRestartTests(Base):
                     del request["messages"]
                 return self.run_req(request, shape, recap_restart=True, scratchpad=True, trim_at_tokens=3000, trim_to_tokens=200)
 
-            msgs = [user("THE TASK"), answer("ok"), user(f"the password is {secret} ok"), answer("noted"), *ran[shape], answer("a" * 14000)]
+            msgs = [user("THE TASK"), answer("ok"), user(f"the password is {secret} ok"), answer("noted"), *calls, answer("a" * 14000)]
             for n in (1, 2):
                 msgs = [*msgs, user(f"ask {n}")]
                 send(msgs)

@@ -527,22 +527,22 @@ def _redacted(row, gone):
     return gone.get(sessiondb.content_key(dict(zip(("role", "kind", "name", "text"), row))), row[3])
 
 
-def _redacted_args(name, args, gone):
-    """A call's arguments, as the store holds them after a forget."""
-    for value in (args, args.get("input")):  # a Responses custom tool's row holds its raw input
-        row = ("assistant", "tool_use", name, _compact_json(value))
-        text = _redacted(row, gone)
-        if text != row[3]:
-            parsed = _json_args(text)
-            return parsed if isinstance(parsed, dict) else {"input": text}
-    return args
+def _redacted_args(name, args, given, gone):
+    """A call's arguments, as the store holds them after a forget; given: the input its row holds."""
+    row = ("assistant", "tool_use", name, _compact_json(given))
+    text = _redacted(row, gone)
+    if text == row[3]:
+        return args
+    parsed = _json_args(text)
+    return parsed if isinstance(parsed, dict) else {"input": text}
 
 
 def restart_pointers(adapter, items, sid, names=None, gone=None):
     """The restart note's list of files and test results, from the tool calls in items (ledger.pointers); gone: _forgotten."""
     names, steps = names or _LEGACY_NAMES, _ledger_steps(adapter, items)
     if gone:
-        steps = [(j, rid, name, _redacted_args(name, args, gone), *rest) for j, rid, name, args, *rest in steps]
+        given = {rid: value for x in items for rid, value in adapter.call_inputs(x).items()}
+        steps = [(j, rid, name, _redacted_args(name, args, given.get(rid), gone), *rest) for j, rid, name, args, *rest in steps]
     return ledger_mod.pointers(steps, f'{names["search"]}(session_id="{sid}", query="<words from the line>", role="all", context=1)')
 
 
