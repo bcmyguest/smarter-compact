@@ -34,3 +34,12 @@ Native on seeds 6–9 was graded before this plan was written (36, 10, 36 and 38
   restart. The request is being fixed; both restart settings run again on every seed, seed 1 included, with the fixed
   build. The first seed 1 results stay in the table, marked, and do not count towards the choice.
 - The other three settings do not use that code and go ahead on seeds 2, 3 and 5.
+
+## Section limits (written 25 Dec, 01:50, after one restart session, before any other restart result)
+
+The first restart session with the fixed request restarted 4 times, but whole-note writes were refused 6 times because one
+section was over its own share of the 12,000 characters, and the last note shrank from 4,093 to 1,046 characters. The build
+being fixed lets a section use room the others leave free. The restart sessions already running finish on the old build
+(`notes2`) and are reported as they are. The restart arm goes to the confirm step on the fixed build only if, on seeds 1, 2, 3
+and 5, it passes the quality rule above and costs no more than 10% above the cheapest arm that passes; otherwise restart stays
+an option that is off by default and no further sessions are bought for it.
