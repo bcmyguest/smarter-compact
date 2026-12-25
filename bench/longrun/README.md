@@ -18,22 +18,22 @@ The fix met the rule: less re-reading than v0.13.0 on 3 of 4 seeds, and 140 tick
 
 | Setup | Tickets fixed | Lines shown again | Requests | Largest prompt | Minutes | Cost | Cost without the price step |
 |---|---|---|---|---|---|---|---|
-| Claude Code alone | 146 of 148 | 310 | 136 | 327,244 | 8.5 | $1.43 | $0.33 |
+| No compaction (Claude Code alone) | 146 of 148 | 310 | 136 | 327,244 | 8.5 | $1.43 | $0.33 |
 | v0.13.0 | 141 of 148 | 2,038 | 193 | 182,496 | 13.8 | $1.99 | $0.58 |
 | This branch | 140 of 148 | 1,255 | 157 | 94,907 | 10.6 | $0.27 | $0.27 |
 
 Tickets fixed is a total and the largest prompt a maximum; the rest are means of four runs. No run broke a test that passed before.
 
-| Seed | Again: Claude Code alone | Again: v0.13.0 | Again: this branch | Fixed (same order) |
+| Seed | Again: no compaction | Again: v0.13.0 | Again: this branch | Fixed (same order) |
 |---|---|---|---|---|
 | 1 | 371 | 2371 | 1003 | 37 / 36 / 36 |
 | 2 | 314 | 1574 | 1132 | 36 / 33 / 33 |
 | 3 | 319 | 1610 | 2044 | 37 / 36 / 36 |
 | 5 | 234 | 2598 | 840 | 36 / 36 / 35 |
 
-- **Re-reading fell but did not go away.** On seed 3 this branch re-read more than v0.13.0, and on every seed it re-read more than Claude Code alone, which never compacted here and kept the whole session in its prompt.
-- **Claude Code alone fixed the most tickets**, 146 of 148.
-- **Most of the saving is one price step.** Haiku 5.5 costs [five times as much](https://platform.claude.com/docs/en/models/haiku-5-5/overview) for a request whose prompt is over 100K tokens. This branch never sent one; v0.13.0 did in 46% of its requests and Claude Code alone in 79%. The last column reprices every request at the lower rate, as a guide to a model without that step.
+- **Re-reading fell but did not go away.** On seed 3 this branch re-read more than v0.13.0, and on every seed it re-read more than keeping the whole session in the prompt.
+- **Keeping everything fixed the most tickets**, 146 of 148. Claude Code never compacted in that arm: its prompts peaked at 327K tokens, below its default compaction point near 967K. The arm says nothing about native compaction.
+- **Most of the saving is one price step.** Haiku 5.5 costs [five times as much](https://platform.claude.com/docs/en/models/haiku-5-5/overview) for a request whose prompt is over 100K tokens. This branch never sent one; v0.13.0 did in 46% of its requests and the no-compaction arm in 79%. The last column reprices every request at the lower rate, as a guide to a model without that step.
 - **Limits:** one model, one repository, small planted bugs, one run per seed. Four seeds show direction, not a precise size. Costs are what Claude Code reported.
 
 ## Run it

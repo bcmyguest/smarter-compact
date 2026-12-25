@@ -1,6 +1,6 @@
 """Run one long session inside the sandbox. grade.py scores it later, outside: the answers never enter the sandbox.
 
-usage: run.py <arm> <task dir> <run dir> <port>     arms: plain, or a directory name under /sandbox/sc
+usage: run.py <arm> <task dir> <run dir> <port>     arms: plain, native, or a directory name under /sandbox/sc
 
 The Claude token is read from /sandbox/token. Every arm gets the same hook output after each tool call."""
 
@@ -16,6 +16,7 @@ from pathlib import Path
 MODEL = "claude-haiku-5-5"
 TIMEOUT = 75 * 60
 HOOK_CHARS = 1500
+NATIVE_WINDOW = "128000"  # Claude Code compacts about 33K tokens below this window, near the proxy arms' 95K
 PROMPT = ("TICKETS.md lists checks that used to pass on this library and now fail. Each has one cause, a small mistake in "
           "the source under boltons/. Fix the source for every ticket, in order, in this one session. The original test "
           "suite is not here; run a ticket's check yourself. Do not stop until every ticket is done, then say so.")
@@ -58,7 +59,9 @@ def main():
            "--disallowedTools", "Task,Agent,WebFetch,WebSearch", "--strict-mcp-config"]
     tools = "Read,Edit,Write,Bash,Grep,Glob"
     proxy = None
-    if arm != "plain":
+    if arm == "native":
+        env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = NATIVE_WINDOW
+    elif arm != "plain":
         code, key, state = Path("/sandbox/sc") / arm, "sk-bench-local", run / "state"
         penv = {k: v for k, v in env.items() if k != "CLAUDE_CODE_OAUTH_TOKEN"}
         penv.update(LITELLM_MASTER_KEY=key, SMARTER_COMPACT_STATE_DIR=str(state), CONTEXT_DEBUG_SHAPES="1",
