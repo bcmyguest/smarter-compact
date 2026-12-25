@@ -20,6 +20,16 @@ We added this arm after grading the first 12 runs, because no arm had tested Cla
 - **Runs:** seeds 1, 2, 3 and 5, the same tasks, model, time limit and grading.
 - **Comparison:** tickets fixed, repeated reading and cost, against `new` on the same seeds. We expect `native` to fix fewer tickets than `new`. Four runs can show a large gap only.
 
+### Added later: a pad section for unproven items
+
+Written before these runs. In the first 12 runs this branch missed one kind of ticket in every session: its check lacks its data table, so the agent writes its own check, passes it and drops the doubt. The `doubts` arm adds an `unproven` section to the scratchpad and a line that sends the agent back to it.
+
+- **Arms:** `stop` (this branch plus the stalled-session warning) and `doubts` (the same plus the section). Nothing else differs.
+- **Runs:** seeds 6, 7, 8 and 9, never used before; one run per arm and seed, same model, limits and grading.
+- **Main measure:** tickets fixed over the four seeds. Also reported: `again`, cost, and whether the pad's section was used.
+- **Decision:** claim better quality only if `doubts` fixes at least 4 more tickets in total and is lower on no seed by more than 1. If it fixes 2 or more fewer in total, drop it. Anything between is no measured difference.
+- A run that dies on a login, rate-limit or network error is repeated and named here.
+
 ## Results (2026-12-24)
 
 The fix met the rule: less re-reading than v0.13.0 on 3 of 4 seeds, and 140 tickets fixed against 141. All 12 runs finished; none was repeated or left out. Rows are in [results.tsv](results.tsv).
