@@ -47,3 +47,8 @@ on it can and does (bench/mixed smoke test). This test measures agents without s
 answering or times out keeps its score.
 
 **Budget.** About $13 at list price from earlier runs; stop at $25. A null result is published.
+
+## Result (2026-12-25)
+
+**Both rules passed.** `lean` and `current` answered 288 of 288 questions, `native` 14. On the log tasks `lean` is 0.94 above `native`
+(95% interval 0.91 to 0.98). Mean cost a session: `native` $0.185, `current` $0.203, `lean` $0.228. No session was excluded or rerun.

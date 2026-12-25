@@ -1,6 +1,6 @@
 # Benchmarks
 
-On ContextBench with Claude Haiku 5.5, smart compaction cost 85% less than keeping everything, averaged over four task sizes, and scored higher on every log-triage size. On kv-store every setting scored 1.00. Native compaction never fired there. Held to a 100K limit in [long bug-fixing sessions](#long-sessions-that-return-to-the-same-files-2026-12-24), it cost less than smart compaction.
+On ContextBench with Claude Haiku 5.5, smart compaction cost 85% less than keeping everything, averaged over four task sizes, and scored higher on every log-triage size. On kv-store every setting scored 1.00. Native compaction never fired there. Held to a 100K limit in [long bug-fixing sessions](#long-sessions-that-return-to-the-same-files-2026-12-24), it cost less than smart compaction. The opt-in [recap restart](#recap-restart-recall-bug-fixing-and-early-instructions-2026-12-25) narrows that gap but does not close it.
 
 The benchmark is [ContextBench](https://github.com/RulinShao/ContextBench) (Context Language Models, [arXiv:2609.37725](https://arxiv.org/abs/2609.37725), [Hugging Face dataset](https://huggingface.co/datasets/context-language-model/ContextBench)). `kv-store` asks for earlier values; `log-triage` asks lookup and count questions. Three settings ran on the same held-out seeds through Claude Code in headless strict mode, which has no Bash or file tools:
 
@@ -160,3 +160,23 @@ Two setups also ran on four fresh tasks:
 - **Tried and not adopted:** trimming to 25K with longer notes saved 24% on the first four tasks, then cost 15% more on the fresh four. Restarting from the notes fixed 145 of 148 at $0.28, but failed the cost rule written beforehand and has not been checked on fresh tasks.
 
 One model, one repository, one session per setup and task. "This version" was measured on three successive builds of this release (task 1, tasks 2–4, fresh tasks) with the same trim settings. Plan, rows and limits: [bench/longrun](../bench/longrun/README.md).
+
+# Recap restart: recall, bug fixing and early instructions (2026-12-25)
+
+The [recap restart](context-management.md#recap-restart) (`CONTEXT_RECAP_RESTART=1`) keeps the task, the agent's note, the user's words, pointers and the newest step. Three tests compared it with native compaction held under 100K and with the default trim, all with Claude Haiku 5.5. The rules were written before the sessions ran. **It passed one of three, so it stays off by default.**
+
+| Test | Native compaction | Default trim | Recap restart | Rule for the restart |
+|---|---|---|---|---|
+| Recall without file or shell tools: right answers of 288 | 14 | 288 | 288 | At least 20 points above native on the log tasks: **passed** (+94, 95% interval 91 to 98) |
+| Bug fixing: tickets fixed of 298 | 262 | 268 | 284 | At most 9 fewer than native: passed |
+| Bug fixing: cost a session | $0.169 | $0.25 | $0.215 | At most 10% above native: **failed** (+28%) |
+| Early instructions kept (0 to 1) | 0.982 | 0.938 | 0.977 | At least 0.10 above native: **failed** (−0.005, 95% interval −0.019 to 0.004) |
+| The same sessions: tickets fixed of 260 | 248 | 244 | 245 | At most 3 points fewer than native: passed |
+| The same sessions: cost | $0.176 | $0.218 | $0.202 | At most 10% above native: **failed** (+14%) |
+
+- **Recall is where Smarter Compact wins,** with the default trim as much as with the restart. Agents had no file or shell tools there. With them, Claude Code can search its own saved transcript, and it did in a trial of the third test. The recall result therefore says nothing about everyday Claude Code use.
+- **The restart costs less than the default trim** in the bug-fixing tests, and more in the recall test ($0.228 a session against $0.203; native $0.185).
+- **The bug-fixing lead over native comes from one session** that stopped with 27 tickets open. On the other seven tasks native fixed 252 of 261 and the restart 248.
+- **The third test had no room to pass.** Native kept 0.982 of a possible 1, so nothing could score 0.10 above it.
+
+Sessions per setup: 12 for recall, 8 for bug fixing, 8 for early instructions. In the bug-fixing row, native and the default trim ran earlier, and the default trim on older builds. The restart sessions ran on the build before a wording fix to the note and a test fix; nothing else changed before release. Plans and rows: [recall](../bench/recall/PLAN.md), [bug fixing](../bench/longrun/PLAN-lean.md), [early instructions](../bench/mixed/PLAN.md).

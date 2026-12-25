@@ -39,3 +39,9 @@ says at the cut how much it left out. The job is unchanged; seed 9 is not scored
 
 **Exclusions.** Only sessions ended by a login, network or rate-limit error; rerun once. **Budget.** About $6; stop at $12.
 A null result is published.
+
+## Result (2026-12-25)
+
+**The first rule failed.** Mean `kept`: `native` 0.982, `lean` 0.977, `current` 0.938; `lean` minus `native` is -0.005 (95% interval over
+the 8 session pairs -0.019 to 0.004). **The second failed on cost.** `lean` fixed 245 of 260 tickets (`native` 248, `current` 244) at $0.202
+a session (`native` $0.176, `current` $0.218). No session was excluded or rerun. No session's commands used another run or an answer.
