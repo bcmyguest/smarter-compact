@@ -22,14 +22,50 @@ const ASCII_TRIM_RE = /^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g;
 const SID_UNSAFE_RE = /[^A-Za-z0-9._-]/gu;
 /** The scratchpad's cap in characters and the range CONTEXT_SCRATCHPAD_MAX_CHARS accepts; same as proxy settings.py. */
 export const SCRATCHPAD_MAX_CHARS = 2500;
+/** The default with CONTEXT_RECAP_RESTART on, where the pad is the whole recap. */
+export const RESTART_SCRATCHPAD_MAX_CHARS = 6000;
 const SCRATCHPAD_MAX_CHARS_RANGE = [500, 50000];
+/** What each pad section holds, for the nudge, the recap instruction and the tool; proxy SCRATCHPAD_GLOSS. */
+export const SCRATCHPAD_GLOSS = {
+  objective: "the goal and how it is checked",
+  facts: "facts you would otherwise re-discover (paths, commands, values) and decisions and why",
+  changes: "files you wrote (paths) and what each holds",
+  verification: "what you ran and what passed or failed",
+  dead_ends: "approaches that failed and why",
+  remaining_plan: "your next steps",
+};
+/** The same with CONTEXT_RECAP_RESTART on, where the pad stands in for the turns; proxy RESTART_GLOSS. */
+export const RESTART_GLOSS = {
+  ...SCRATCHPAD_GLOSS,
+  objective: "the goal, how it is checked, and the user's rules and corrections",
+  verification: "what you ran and what passed or failed; which changes are not run yet",
+  remaining_plan: "what you were in the middle of and the exact next action first; then each open item with what you "
+    + "already know about it (the symptom, the suspected place)",
+};
 
-/** CONTEXT_SCRATCHPAD_MAX_CHARS when it is plain digits within SCRATCHPAD_MAX_CHARS_RANGE, else the default. */
+const flagOn = (value) => !["0", "false", "no", "off"].includes(String(value || "0").trim().toLowerCase());
+
+/** True when CONTEXT_RECAP_RESTART is on (default off), with the proxy's flag spelling. */
+export const recapRestartOn = (env = process.env) => flagOn(env.CONTEXT_RECAP_RESTART);
+
+/** Whether the pad's rules are the restart's: CONTEXT_RECAP_RESTART on and CONTEXT_EVICTION, which replaces it in the proxy, off. */
+export const restartPadOn = (env = process.env) => recapRestartOn(env) && !flagOn(env.CONTEXT_EVICTION);
+
+/** The pad's cap: CONTEXT_SCRATCHPAD_MAX_CHARS when it is plain digits within SCRATCHPAD_MAX_CHARS_RANGE, else the default. */
 export function scratchpadMaxChars(env = process.env) {
   const raw = String(env.CONTEXT_SCRATCHPAD_MAX_CHARS ?? "").trim();
   const value = /^[0-9]{1,9}$/.test(raw) ? Number(raw) : 0;
   const [low, high] = SCRATCHPAD_MAX_CHARS_RANGE;
-  return value >= low && value <= high ? value : SCRATCHPAD_MAX_CHARS;
+  if (value >= low && value <= high) return value;
+  return restartPadOn(env) ? RESTART_SCRATCHPAD_MAX_CHARS : SCRATCHPAD_MAX_CHARS;
+}
+
+/** The cap a restarting proxy or plugin told this session's agent (trim state pad_cap), 0 when none. */
+export function askedPadChars(root, sid) {
+  try {
+    const asked = JSON.parse(fs.readFileSync(path.join(root, "sessions", `${sid}.trim.json`), "utf8")).pad_cap;
+    return Number.isInteger(asked) ? asked : 0;
+  } catch { return 0; }
 }
 
 /**

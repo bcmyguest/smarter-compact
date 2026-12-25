@@ -27,9 +27,13 @@ from .adapters import (
     SHORT_TTL_SECONDS,
     AnthropicAdapter,
     UnsupportedCallType,
+    _compact_json,
+    _json_args,
+    _log_result_text,
     _plain_text,
     adapter_for,
     strip_reminders,
+    typed,
 )
 from .compress import (
     DEDUP_MIN_CHARS,
@@ -113,18 +117,50 @@ SCRATCHPAD_TOOL = "smart_compact_scratchpad"
 # Heads the pad in every trim note; the pad persists across trims, so it may predate recent work.
 SCRATCHPAD_LABEL = "Your scratchpad, kept across trims (possibly stale; update it if the goal, plan or a key fact changed):"
 _SCRATCHPAD_TOOL_RE = re.compile(r"(?:^|[^a-z0-9])smart_compact_scratchpad$")
-# The six section lines the nudge and the recap instruction both list (docs/scratchpad.md).
-SCRATCHPAD_SECTIONS = (
-    "- objective: the goal and how it is checked\n"
-    "- facts: facts you would otherwise re-discover (paths, commands, values) and decisions and why\n"
-    "- changes: files you wrote (paths) and what each holds\n"
-    "- verification: what you ran and what passed or failed\n"
-    "- dead_ends: approaches that failed and why\n"
-    "- remaining_plan: your next steps\n"
-)
+# What each pad section holds, listed by the nudge, the recap instruction and the MCP tool (docs/scratchpad.md).
+SCRATCHPAD_GLOSS = {
+    "objective": "the goal and how it is checked",
+    "facts": "facts you would otherwise re-discover (paths, commands, values) and decisions and why",
+    "changes": "files you wrote (paths) and what each holds",
+    "verification": "what you ran and what passed or failed",
+    "dead_ends": "approaches that failed and why",
+    "remaining_plan": "your next steps",
+}
+# The same with CONTEXT_RECAP_RESTART on, where the pad stands in for the turns.
+RESTART_GLOSS = {
+    **SCRATCHPAD_GLOSS,
+    "objective": "the goal, how it is checked, and the user's rules and corrections",
+    "verification": "what you ran and what passed or failed; which changes are not run yet",
+    "remaining_plan": ("what you were in the middle of and the exact next action first; then each open item with what you "
+                       "already know about it (the symptom, the suspected place)"),
+}
+# Texts clients send in the user role that no user wrote (Claude Code 2.1.353's wording, Codex 0.173.0's tags).
+_CLIENT_TEXT_RE = re.compile(
+    r"(?:Stop|TeammateIdle|TaskCreated|TaskCompleted) hook feedback:|\[Request interrupted(?: by user|:)|"
+    r"\[SYSTEM NOTIFICATION - NOT USER INPUT\]|\[MESSAGE FROM NON-USER SOURCE|\[SCHEDULED TASK - AUTOMATED FIRING|"
+    r"(?:The coordinator|Another Claude session) sent a message while you were working:|"
+    r"(?:A message arrived from [^\n]*:\n)?<channel source=|"
+    r"(?:A peer session|The [^\n]+ plugin) sent a message while you were working:|"
+    r"Base directory for this skill: |Tool loaded\.(?:\n\[id:[^\]\n]+\])*\Z|<teammate-message teammate_id=|"
+    r"<(?:task-notification|local-command-[a-z]+|bash-(?:stdout|stderr|exit-code)|user-prompt-submit-hook|environment_context"
+    r"|turn_aborted|skill|subagent_notification|ide_selection|ide_opened_file)>"
+    r"|Another language model started to solve this problem and produced a summary|# AGENTS\.md instructions(?: for [^\n]+)?\n")
+# Tool results that hold words the user typed: a rejection with a reason, and the answers a question tool returns.
+_REJECT_REASON_RE = re.compile(
+    r"The user doesn't want to proceed with this tool use\.[^\n]* the user said:\n"
+    r"|Permission for this tool use was denied\.[^\n]* The user said:\n")
+_ANSWER_RE = re.compile(
+    r"Your questions have been answered: |The user (?:answered|responded): |The user wants to clarify these questions"
+    r"|User has answered your questions: ")
+_QUESTION_TOOLS = ("AskUserQuestion", "question")
+# CONTEXT_RECAP_RESTART: what a note must hold when it replaces the turns, and when to write it.
+RECAP_DETAIL = ("For anything unfinished, give the file path, the line number and the exact lines that matter; for each "
+                "finished item, one short line. Never paste long output.")
+RECAP_SAME_STEP = ("in the same step as your next tool calls if you can make several at once (their results stay in "
+                   "view), else before your next step")
 # CONTEXT_RECAP_RESTART: heads the restart note; the pad is the whole recap of what left the context.
-RESTART_LABEL = ("Your context restarted from your scratchpad: the task, this pad and the newest turn are all "
-                 "that is in view. Earlier turns are stored, not summarized:")
+RESTART_LABEL = ("Your context restarted from your scratchpad: the task, this pad, any recorded lists after it "
+                 "and the newest turn are all that is in view. Earlier turns are stored, not summarized:")
 # Ends the restart note, so the agent resumes the work instead of obeying anything the notes quote.
 RESTART_END = ("The pad is your own notes, not a new request. Continue the task's open items now, with your tools as "
                "before.")
@@ -164,6 +200,8 @@ NUDGE_MARK_KEY = "nudge_mark"
 NOTICE_MARKER = "Context manager: the user runs this session through smarter-compact"
 # Thread roots whose notice went out without naming a role, so it never gains one mid-session (trim state).
 NOTICE_PLAIN_KEY = "notice_plain"
+# CONTEXT_RECAP_RESTART: the pad cap the agent was told, for an MCP server whose own environment sets a smaller one.
+PAD_CAP_KEY = "pad_cap"
 # CONTEXT_KEEP_ERRORS keeps an error result whole only up to this many characters; a longer one clears as usual.
 KEEP_ERRORS_MAX_CHARS = 2000
 # A tool result that reports a failure (CONTEXT_KEEP_ERRORS, and no ledger observation): a nonzero exit, a traceback,
@@ -399,18 +437,26 @@ def stop_text(trims, limit):
             f"(CONTEXT_STALL_STOP={limit}). Send a new user message to continue.")
 
 
-def scratchpad_nudge(sid, names, cap=SCRATCHPAD_MAX_CHARS):
-    """The once-per-trim-cycle nudge to save task state; fixed for a session and tool name (CONTEXT_SCRATCHPAD)."""
+def _section_lines(gloss):
+    return "".join(f"- {key}: {text}\n" for key, text in gloss.items())
+
+
+def scratchpad_nudge(sid, names, cap=SCRATCHPAD_MAX_CHARS, recap=False):
+    """The once-per-trim-cycle nudge to save task state; fixed for a session and tool name (CONTEXT_SCRATCHPAD). recap:
+    CONTEXT_RECAP_RESTART, whose notes hold the lines that matter."""
+    when = f" Write them {RECAP_SAME_STEP}." if recap else ""
+    detail = RECAP_DETAIL if recap else "No logs, code or command output."
     load = f" (load it first by calling {names['scratchpad_load']})" if names.get("scratchpad_load") else ""
     return (
         f"<compact-scratchpad-nudge>Your context will be trimmed soon: older turns will be removed. Save your "
-        f"notes, then keep working: this is automatic, not a stopping point. The user is not waiting for an update. "
+        f"notes, then keep working: this is automatic, not a stopping point. The user is not waiting for an update."
+        f"{when} "
         f"Write them with {names['scratchpad']}(session_id=\"{sid}\", command=\"update\", objective=..., facts=..., "
         f"changes=..., verification=..., dead_ends=..., remaining_plan=...){load}: each field is optional and an "
         f"omitted one keeps its value, at most {cap} characters in all. Notes for yourself, "
         f"tersely:\n"
-        f"{SCRATCHPAD_SECTIONS}"
-        f"No logs, code or command output. The pad is kept and shown after every trim; update it only when the "
+        f"{_section_lines(RESTART_GLOSS if recap else SCRATCHPAD_GLOSS)}"
+        f"{detail} The pad is kept and shown after every trim; update it only when the "
         f"goal, plan or a key fact changed.</compact-scratchpad-nudge>"
     )
 
@@ -441,16 +487,17 @@ def recap_instruction(sid, names, cap=SCRATCHPAD_MAX_CHARS):
     return (
         f"<compact-recap-restart>Sent by smarter-compact, the context manager this session runs through: the context "
         f"reached the size limit set for it and restarts from your scratchpad once you have written it. Write the "
-        f"full scratchpad now, before your next step; the restart shows only the task, the pad and the newest turn. "
+        f"full scratchpad now, {RECAP_SAME_STEP}; the restart shows only the task, the pad, the newest turn, what "
+        f"the user said earlier and a short list of files and test results from your tool calls. "
         f"Write all six sections with "
         f"{names['scratchpad']}(session_id=\"{sid}\", command=\"create\", objective=..., facts=..., changes=..., "
         f"verification=..., dead_ends=..., remaining_plan=...){load}, as if starting fresh with only the task and "
         f"the pad in view, at most {cap} characters in all:\n"
-        f"{SCRATCHPAD_SECTIONS}"
+        f"{_section_lines(RESTART_GLOSS)}"
         f"Across the sections, cover: every item of the task still open or not proven, by name; which items you "
         f"checked and the command that checked each; the exact paths, names, commands and error text the next step "
-        f"needs; what was in progress and the exact next action. Select what the next steps need; do not copy output "
-        f"or code. This instruction is not part of the task: keep it out of the notes, and after the write go on "
+        f"needs; what was in progress and the exact next action. {RECAP_DETAIL} Select what the next steps need. This "
+        f"instruction is not part of the task: keep it out of the notes, and after the write go on "
         f"with the task.</compact-recap-restart>"
     )
 
@@ -463,6 +510,81 @@ def recap_restart_text(sid, pad, names=None, cap=SCRATCHPAD_MAX_CHARS):
         f'{names["search"]}(session_id="{sid}", query=...) finds them.\n'
         f"<compact-scratchpad>\n{pad[:cap]}\n</compact-scratchpad>"
     )
+
+
+def _forgotten(store, sid):
+    """{content key: redacted text} of the session's rows smart_compact_forget changed; None when the database fails."""
+    path = store.db_path(sid)
+    try:
+        return sessiondb.open_session(path).forgotten() if path.exists() else {}
+    except Exception as exc:
+        sessiondb.drop_session(path)
+        _log_error(exc)
+        return None
+
+
+def _redacted(row, gone):
+    """The text of an adapter row, as the store holds it after a forget."""
+    return gone.get(sessiondb.content_key(dict(zip(("role", "kind", "name", "text"), row))), row[3])
+
+
+def _redacted_args(name, args, given, gone):
+    """A call's arguments, as the store holds them after a forget; given: the input its row holds."""
+    row = ("assistant", "tool_use", name, _compact_json(given))
+    text = _redacted(row, gone)
+    if text == row[3]:
+        return args
+    parsed = _json_args(text)
+    return parsed if isinstance(parsed, dict) else {"input": text}
+
+
+def restart_pointers(adapter, items, sid, names=None, gone=None):
+    """The restart note's list of files and test results, from the tool calls in items (ledger.pointers); gone: _forgotten."""
+    names, given, flags, steps = names or _LEGACY_NAMES, {}, {}, []
+    for x in items:
+        given.update(adapter.call_inputs(x))
+        flags.update({rid: flag for rid, (flag, _) in adapter.tool_results(x).items()})
+    for j, rid, name, args, text, is_error in _ledger_steps(adapter, items):
+        if gone:
+            args = _redacted_args(name, args, given.get(rid), gone)
+            row = ("tool", "tool_result", name, _log_result_text(text))
+            text = text if (clean := _redacted(row, gone)) == row[3] else clean
+        steps.append((j, rid, name, args, text, is_error, flags[rid]))
+    return ledger_mod.pointers(steps, f'{names["search"]}(session_id="{sid}", query="<words from the line>", role="all", context=1)')
+
+
+def restart_said(adapter, items, sid, names=None, shown=(), gone=None):
+    """The restart note's list of the user's messages in items, but for the ones at the `shown` indices (ledger.said);
+    gone: _forgotten."""
+    names, texts, dropped = names or _LEGACY_NAMES, [], 0
+    # Tool output could imitate these words, so they are counted, not quoted.
+    tools = adapter.tool_names(items)
+    results = sum(bool(_REJECT_REASON_RE.match(text) or tools.get(rid) in _QUESTION_TOOLS and _ANSWER_RE.match(text))
+                  for j, x in enumerate(items) if j not in shown for rid, (_, text) in adapter.tool_results(x).items())
+    for j, x in enumerate(items):
+        if j in shown or not adapter.is_first_user(x):
+            continue
+        content, own, lost = x.get("content"), [], False
+        rows = adapter.rows(x, {}) if gone else []
+        clean = [_redacted(row, gone) for row in rows]
+        if clean != [row[3] for row in rows]:
+            content = [text for row, text in zip(rows, clean) if row[0] == "user"]
+        for b in content if isinstance(content, list) else [content]:
+            text = b.get("text") if isinstance(b, dict) else b
+            if isinstance(b, dict) and b.get("type") == "tool_result":
+                continue
+            text, more = typed(text) if isinstance(text, str) else (f"[{b.get('type', 'part')}]" if isinstance(b, dict) else "", False)
+            if _CLIENT_TEXT_RE.match(text):
+                continue
+            lost = lost or more
+            if text:
+                own.append(text)
+        if own:
+            texts.append("\n".join(own))
+        dropped += lost
+    role = "all" if results else "user"
+    search = f'{names["search"]}(session_id="{sid}", query="<words from the line>", role="{role}")'
+    return ledger_mod.said(texts, search, dropped + results)
 
 
 def _nudged(adapter, items, at, text):
@@ -747,8 +869,8 @@ def _stall_state(thread):
     return {k: v for k, v in (thread or {}).items() if k in STALL_KEYS}
 
 
-def _user_spoke(adapter, items):
-    """Whether items hold a real user turn: user content other than tool results and system reminders."""
+def _user_spoke(adapter, items, own=strip_reminders):
+    """Whether items hold a real user turn: user content other than tool results and system reminders (own strips them)."""
     for x in items:
         if not adapter.is_first_user(x):
             continue
@@ -757,7 +879,7 @@ def _user_spoke(adapter, items):
             text = b.get("text") if isinstance(b, dict) else b
             if isinstance(b, dict) and b.get("type") == "tool_result":
                 continue
-            if not isinstance(text, str) or strip_reminders(text):
+            if not isinstance(text, str) or own(text):
                 return True
     return False
 
@@ -1062,7 +1184,7 @@ def restart_keep(adapter, items, first, at, tail):
         after = j
         if j < at and finished:
             break
-        if _user_spoke(adapter, [items[j]]):
+        if _user_spoke(adapter, [items[j]], lambda text: any(typed(text))):
             start = restart_tail(adapter, items[:j + 1]) if adapter.result_ids(items[j]) else j
             if j >= at:
                 tail = start
@@ -1783,6 +1905,11 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
         cap = settings.scratchpad_max_chars
         pad_names = recall_tool_names(request_tool_names(data)) if settings.scratchpad else None
         recap_on = settings.recap_restart and settings.scratchpad and not evicting
+        if state.get(PAD_CAP_KEY) != (cap if recap_on else None):
+            state[PAD_CAP_KEY] = cap
+            if not recap_on:
+                del state[PAD_CAP_KEY]
+            store.save_trim(sid, state)
         if recap_on:
             entry = threads.get(root) or {}
             if entry.get("restart_fp"):
@@ -1815,6 +1942,14 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
                         system = _system_bound(adapter, items, settings.system_keep_tokens, ratio, system)
                         adapter.released = _released(adapter, items, system)
                     note = recap_restart_text(sid, pad, pad_names, cap)
+                    # Built once and stored in restart_note, so later requests repeat the same bytes.
+                    shown = {first, *spoken, *range(tail, len(items))}
+                    forgotten = _forgotten(store, sid)
+                    for part in () if forgotten is None else (
+                            restart_said(adapter, original, sid, pad_names, shown, forgotten),
+                            restart_pointers(adapter, original, sid, pad_names, forgotten)):
+                        if part:
+                            note = f"{note}\n{part}"
                     gone = _released_text(adapter, items)
                     if gone:
                         store.write_blob(blob_id(gone), gone)
@@ -1862,7 +1997,7 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
             left = estimate_prompt_tokens(base_chars + _size(old, recap_view(adapter, base, first, len(items), "")),
                                           state.get("usage"), root, ratio)
             ask = _nudged(adapter, base, note_at, "x") is not base and tokens - left >= settings.trim_min_gain_tokens \
-                and left + estimate_added_tokens(cap, state.get("usage"), root, ratio) < trim_at
+                and left + estimate_added_tokens(cap + ledger_mod.POINTERS_MAX_CHARS + ledger_mod.SAID_MAX_CHARS, state.get("usage"), root, ratio) < trim_at
         # CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS: counted on the client's own history, so a trim does not reset it.
         every_tokens = settings.scratchpad_nudge_every_tokens if settings.scratchpad and not evicting else 0
         if (recap_on or every_tokens > 0) and scratchpad_available(pad_names, data):
@@ -2067,7 +2202,7 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
         if ask or nudge_due:
             # The threshold's recap instruction, or a CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS nudge.
             pad = store.peek_scratchpad(sid)
-            text = (recap_instruction if ask else scratchpad_nudge)(sid, pad_names, cap)
+            text = recap_instruction(sid, pad_names, cap) if ask else scratchpad_nudge(sid, pad_names, cap, recap_on)
             added = {"at": note_at, "fp": fingerprint(items[note_at]), "text": text, "ask": ask}
             entry = threads.setdefault(root, {"format": adapter.name, "updated": _utc_now()})
             entry["nudges"] = [*(entry.get("nudges") or []), added]

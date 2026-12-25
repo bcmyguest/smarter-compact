@@ -29,7 +29,7 @@ TEXTS_JS = """
 const m = await import(process.argv[1]);
 const [sid, pads] = JSON.parse(process.argv[2]);
 const names = m.recallToolNames([{ name: "smart_compact_scratchpad" }]);
-console.log(JSON.stringify([m.scratchpadNudge(sid, names), m.recapInstruction(sid, names),
+console.log(JSON.stringify([m.scratchpadNudge(sid, names), m.scratchpadNudge(sid, names, undefined, true), m.recapInstruction(sid, names),
   ...pads.flatMap((p) => [m.scratchpadBlock(p), m.recapRestartText(sid, p, names)])]));
 """
 
@@ -95,7 +95,7 @@ class ScratchpadSectionTests(Base):
         module = (Path(__file__).resolve().parents[2] / "plugin" / "lib" / "context-trim.mjs").as_uri()
         out = subprocess.run(["node", "--input-type=module", "-e", TEXTS_JS, module, json.dumps([SID, pads])],
                              capture_output=True, check=True, encoding="utf-8").stdout
-        ours = [scratchpad_nudge(SID, names), recap_instruction(SID, names)]
+        ours = [scratchpad_nudge(SID, names), scratchpad_nudge(SID, names, recap=True), recap_instruction(SID, names)]
         for pad in pads:
             ours += [scratchpad_block(pad), recap_restart_text(SID, pad, names)]
         self.assertEqual(json.loads(out), ours)

@@ -11,6 +11,7 @@ import {
 import {
   SCRATCHPAD_MCP_TOOL, SCRATCHPAD_SECTIONS, callContextStoreTool, contextStoreTools,
 } from "../plugin/lib/mcp/context-store.mjs";
+import { RESTART_GLOSS } from "../plugin/lib/context-store.mjs";
 import { rmHome } from "./rm-home.mjs";
 
 // Same cases as proxy/tests/test_long_notes.py on the OpenCode path, and the pad cap in the MCP server and the hook.
@@ -231,6 +232,48 @@ test("a raised cap limits only the whole pad, not a section", withHome(async (ho
     /the pad would be 12001 characters, over the 12000 cap \(now 12000\); unchanged/);
   await assert.rejects(async () => call({ command: "update", objective: "o" }), /over the 12000 cap/);
   assert.match(fs.readFileSync(file, "utf8"), /\ny+$/);
+}));
+
+test("the tool text allows quoted lines only with the restart on", () => {
+  const described = (value) => contextStoreTools({ CONTEXT_RECAP_RESTART: value }).at(-1).description;
+  for (const off of [undefined, "", "0"]) assert.equal(described(off), SCRATCHPAD_MCP_TOOL.description);
+  assert.match(SCRATCHPAD_MCP_TOOL.description, /; no logs, code or command output\. It persists/);
+  assert.equal(described("1"), SCRATCHPAD_MCP_TOOL.description
+    .replace("no logs, code or command output", "no long output").replace("At most 2500", "At most 6000")
+    .replace("the goal and how it is checked", RESTART_GLOSS.objective)
+    .replace("what you ran and what passed or failed", RESTART_GLOSS.verification)
+    .replace("your next steps", RESTART_GLOSS.remaining_plan)
+    .replace("per section: objective 300, facts 600, changes 400, verification 400, dead_ends 300, remaining_plan 350",
+      "a section may use the room the others leave").replace("in all;", "in all, headings included;"));
+});
+
+test("the restart raises the default cap for the server and the compaction hook; a set cap wins", withHome(async (home) => {
+  const on = { HOME: home, SMARTER_COMPACT_STATE_DIR: home, CONTEXT_RECAP_RESTART: "1" };
+  const write = (env, size) => callContextStoreTool("smart_compact_scratchpad",
+    { session_id: SID, command: "create", file_text: "x".repeat(size) }, { env });
+  assert.equal((await write(on, 6000)).max_chars, 6000);
+  assert.equal(sessionPadText(on, SID).length, 6000);
+  const plan = { session_id: SID, command: "create", remaining_plan: "p".repeat(2000) }; // no section cap, at any total
+  for (const cap of ["", "2500"]) await callContextStoreTool("smart_compact_scratchpad", plan, { env: { ...on, CONTEXT_SCRATCHPAD_MAX_CHARS: cap } });
+  await assert.rejects(async () => write(on, 6001), /over the 6000 cap/);
+  await assert.rejects(async () => write({ ...on, CONTEXT_SCRATCHPAD_MAX_CHARS: "2500" }, 2501), /over the 2500 cap/);
+}));
+
+test("eviction turns the restart off, so the server and the hook keep the default cap", () => {
+  const env = { CONTEXT_RECAP_RESTART: "1", CONTEXT_EVICTION: "1" };
+  assert.deepEqual(contextStoreTools(env).at(-1), SCRATCHPAD_MCP_TOOL);
+});
+
+test("a server that does not see the restart takes the cap the proxy recorded for the session", withHome(async (home) => {
+  const env = { HOME: home, SMARTER_COMPACT_STATE_DIR: home };
+  const facts = { session_id: SID, command: "create", facts: "x".repeat(5000) };
+  await assert.rejects(async () => callContextStoreTool("smart_compact_scratchpad", facts, { env }), /facts would be/);
+  const sessions = path.join(home, "context", "sessions");
+  fs.mkdirSync(sessions, { recursive: true });
+  fs.writeFileSync(path.join(sessions, `${SID}.trim.json`), JSON.stringify({ version: 1, threads: {}, pad_cap: 6000 }));
+  const written = await callContextStoreTool("smart_compact_scratchpad", facts, { env });
+  assert.equal(written.max_chars, 6000);
+  assert.equal(sessionPadText(env, SID).length, written.chars);
 }));
 
 test("only a raised cap's tool texts drop the section caps", () => {

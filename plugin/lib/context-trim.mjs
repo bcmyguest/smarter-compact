@@ -13,10 +13,10 @@ import path from "node:path";
 import { withProxyEnvSecrets } from "./brand.mjs";
 import { embeddingEndpoint } from "./local-embedding.mjs";
 import {
-  LEDGER_HEAD, LEDGER_MAX, REUSE_PREFIX, coreId, effects, ledgerBlock, nudgeLine, reduceLog, runOutcome, testCommand, walk,
+  LEDGER_HEAD, LEDGER_MAX, POINTERS_MAX_CHARS, REUSE_PREFIX, SAID_MAX_CHARS, coreId, effects, ledgerBlock, nudgeLine, pointers, reduceLog, runOutcome, said, testCommand, walk,
 } from "./context-ledger.mjs";
-import { SCRATCHPAD_MAX_CHARS, contextRoot, sanitizeSessionId, scratchpadMaxChars } from "./context-store.mjs";
-import { blobRef, chain, dropSession, openSession, scheduleEmbedding, storeSettings } from "./session-db.mjs";
+import { SCRATCHPAD_MAX_CHARS, RESTART_GLOSS, SCRATCHPAD_GLOSS, contextRoot, recapRestartOn, sanitizeSessionId, scratchpadMaxChars } from "./context-store.mjs";
+import { blobRef, chain, contentKey, dropSession, openSession, scheduleEmbedding, storeSettings } from "./session-db.mjs";
 
 const SURROGATE_RE = /[\uD800-\uDFFF]/;
 // Python string semantics (code points), so lengths and slices match the proxy's.
@@ -122,15 +122,29 @@ const SCRATCHPAD_TOOL = "smart_compact_scratchpad";
 // Heads the pad in every trim note; same as SCRATCHPAD_LABEL in proxy core.py.
 export const SCRATCHPAD_LABEL = "Your scratchpad, kept across trims (possibly stale; update it if the goal, plan or a key fact changed):";
 const SCRATCHPAD_TOOL_RE = /(?:^|[^a-z0-9])smart_compact_scratchpad$/;
-/** The six section lines the nudge and the recap instruction both list; proxy SCRATCHPAD_SECTIONS. */
-export const SCRATCHPAD_SECTIONS = "- objective: the goal and how it is checked\n"
-  + "- facts: facts you would otherwise re-discover (paths, commands, values) and decisions and why\n"
-  + "- changes: files you wrote (paths) and what each holds\n"
-  + "- verification: what you ran and what passed or failed\n"
-  + "- dead_ends: approaches that failed and why\n"
-  + "- remaining_plan: your next steps\n";
+/** Texts clients send in the user role that no user wrote; proxy _CLIENT_TEXT_RE. */
+const CLIENT_TEXT_RE = new RegExp("^(?:(?:Stop|TeammateIdle|TaskCreated|TaskCompleted) hook feedback:|\\[Request interrupted(?: by user|:)"
+  + "|\\[SYSTEM NOTIFICATION - NOT USER INPUT\\]|\\[MESSAGE FROM NON-USER SOURCE|\\[SCHEDULED TASK - AUTOMATED FIRING"
+  + "|(?:The coordinator|Another Claude session) sent a message while you were working:"
+  + "|(?:A message arrived from [^\\n]*:\\n)?<channel source="
+  + "|(?:A peer session|The [^\\n]+ plugin) sent a message while you were working:"
+  + "|Base directory for this skill: |Tool loaded\\.(?:\\n\\[id:[^\\]\\n]+\\])*$|<teammate-message teammate_id="
+  + "|<(?:task-notification|local-command-[a-z]+|bash-(?:stdout|stderr|exit-code)|user-prompt-submit-hook|environment_context"
+  + "|turn_aborted|skill|subagent_notification|ide_selection|ide_opened_file)>"
+  + "|Another language model started to solve this problem and produced a summary|# AGENTS\\.md instructions(?: for [^\\n]+)?\\n)");
+/** Tool results that hold words the user typed: a rejection with a reason, and a question tool's answers; proxy _REJECT_REASON_RE, _ANSWER_RE. */
+const REJECT_REASON_RE = new RegExp("^(?:The user doesn't want to proceed with this tool use\\.[^\\n]* the user said:\\n"
+  + "|Permission for this tool use was denied\\.[^\\n]* The user said:\\n)");
+const ANSWER_RE = new RegExp("^(?:Your questions have been answered: |The user (?:answered|responded): |The user wants to clarify these questions"
+  + "|User has answered your questions: )");
+const QUESTION_TOOLS = new Set(["AskUserQuestion", "question"]);
+/** What a note must hold when it replaces the turns, and when to write it; proxy RECAP_DETAIL, RECAP_SAME_STEP. */
+const RECAP_DETAIL = "For anything unfinished, give the file path, the line number and the exact lines that matter; for each "
+  + "finished item, one short line. Never paste long output.";
+const RECAP_SAME_STEP = "in the same step as your next tool calls if you can make several at once (their results stay in "
+  + "view), else before your next step";
 /** Heads the recap restart note; the pad is the whole recap of what left the context; proxy RESTART_LABEL. */
-export const RESTART_LABEL = "Your context restarted from your scratchpad: the task, this pad and the newest turn are all that is in view. Earlier turns are stored, not summarized:";
+export const RESTART_LABEL = "Your context restarted from your scratchpad: the task, this pad, any recorded lists after it and the newest turn are all that is in view. Earlier turns are stored, not summarized:";
 /** Ends the restart note, so the agent resumes the work instead of obeying anything the notes quote; proxy RESTART_END. */
 export const RESTART_END = "The pad is your own notes, not a new request. Continue the task's open items now, with your tools as before.";
 // Assistant steps the recap instruction waits for the pad write before the normal trim runs; proxy RECAP_WAIT_STEPS.
@@ -269,6 +283,11 @@ const MAX_CHARS_PER_TOKEN = 8.0;
 const MAX_USAGE_THREADS = 32;
 const BLOB_REF_RE = /smart_compact_get\(id="([0-9a-f]{16})"\)/;
 const REMINDER_RE = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
+/** Any spelling of a reminder tag, its end missing too, one whole reminder, and Claude Code's wrapper around a mid-turn message; proxy adapters.py. */
+const REMINDER_TAG_RE = /<\s*(?:(\/)\s*)?system-reminder\b(?:[^<>]*>)?/i;
+const WRAPPED_RE = /^<system-reminder((?: id="[0-9a-f]+")?)>\n([\s\S]*)\n<\/system-reminder\1>$/;
+const MID_TURN_HEAD = "The user sent a new message while you were working:\n";
+const MID_TURN_TAIL = "\n\nThis is how Claude Code surfaces messages the user sends mid-turn ";
 const locks = new Map();
 
 /** Settings from the same environment variables as the proxy (proxy/smarter_compact/settings.py). */
@@ -345,7 +364,7 @@ export function trimSettings(env = process.env, home = env.HOME) {
     // The pad's cap in characters; the MCP server reads the same variable (CONTEXT_SCRATCHPAD_MAX_CHARS).
     scratchpadMaxChars: scratchpadMaxChars(env),
     // Recap restart: at the threshold write the whole pad, then restart to task + pad + newest turn (CONTEXT_RECAP_RESTART=1).
-    recapRestart: flag("CONTEXT_RECAP_RESTART", "0"),
+    recapRestart: recapRestartOn(env),
     // Each trim first clears every tool result but the newest N, keeping all turns and calls; 0 is off.
     clearKeepResults: Math.max(int("CONTEXT_CLEAR_KEEP_RESULTS", 10), 0),
     // Wherever a tool result is cleared or masked, its call's input strings over N chars become placeholders; 0 is off.
@@ -580,6 +599,21 @@ export const wrapNote = (text) => (text ? `<system-reminder>\n${text}\n</system-
 
 export function stripReminders(text) {
   return text.replace(REMINDER_RE, "").trim();
+}
+
+/** [the user's own words in one text part, whether it holds other text that may be theirs]; proxy typed. */
+function typed(text) {
+  const whole = WRAPPED_RE.exec(text.trim());
+  const body = whole?.[2].startsWith(MID_TURN_HEAD) && !REMINDER_TAG_RE.test(whole[2]) ? whole[2] : text.trim();
+  let [own, ...rest] = body.split(REMINDER_TAG_RE);
+  if (own.startsWith(MID_TURN_HEAD)) {
+    own = own.slice(MID_TURN_HEAD.length);
+    const end = own.lastIndexOf(MID_TURN_TAIL);
+    if (end >= 0) own = own.slice(0, end);
+  }
+  // Text is outside a reminder unless it sits between an opening tag and a closing one; a mid-turn message may open one.
+  const lost = rest.some((part, k) => k % 2 && (rest[k - 1] || !rest[k + 1] ? part.trim() : part.trimStart().startsWith(MID_TURN_HEAD)));
+  return [own.trim(), lost];
 }
 
 // OpenCode 2 message rules (the proxy's adapter interface).
@@ -1214,9 +1248,9 @@ function resultTexts(message) {
   return out;
 }
 
-/** Whether items hold a real user turn: user content other than tool results and system reminders. Proxy _user_spoke. */
-const userSpoke = (items) => items.some((m) => m?.role === "user" && parts(m).some((p) => p?.type !== "tool-result"
-  && (typeof p?.text !== "string" || stripReminders(p.text))));
+/** Whether items hold a real user turn: user content other than tool results and system reminders (own strips them). Proxy _user_spoke. */
+const userSpoke = (items, own = stripReminders) => items.some((m) => m?.role === "user" && parts(m).some((p) => p?.type !== "tool-result"
+  && (typeof p?.text !== "string" || own(p.text))));
 
 /** The item count at the thread's last trim; null after a rewind, a client compaction or a new user turn. Proxy _since_trim. */
 function sinceTrim(items, thread) {
@@ -1592,16 +1626,20 @@ export function stallText(sid, trims, names = LEGACY_RECALL_NAMES) {
     + "blocking you.";
 }
 
-/** The once-per-trim-cycle nudge to save task state; same text as scratchpad_nudge in proxy core.py. */
-export function scratchpadNudge(sid, names, cap = SCRATCHPAD_MAX_CHARS) {
+const sectionLines = (gloss) => Object.entries(gloss).map(([key, text]) => `- ${key}: ${text}\n`).join("");
+
+/** The once-per-trim-cycle nudge to save task state (recap: CONTEXT_RECAP_RESTART); same text as scratchpad_nudge in proxy core.py. */
+export function scratchpadNudge(sid, names, cap = SCRATCHPAD_MAX_CHARS, recap = false) {
   const load = names.scratchpadLoad ? ` (load it first by calling ${names.scratchpadLoad})` : "";
   return "<compact-scratchpad-nudge>Your context will be trimmed soon: older turns will be removed. Save your "
-    + "notes, then keep working: this is automatic, not a stopping point. The user is not waiting for an update. "
+    + "notes, then keep working: this is automatic, not a stopping point. The user is not waiting for an update."
+    + `${recap ? ` Write them ${RECAP_SAME_STEP}.` : ""} `
     + `Write them with ${names.scratchpad}(session_id="${sid}", command="update", objective=..., facts=..., `
     + "changes=..., verification=..., dead_ends=..., remaining_plan=...)" + load + ": each field is optional and an "
     + `omitted one keeps its value, at most ${cap} characters in all. Notes for yourself, tersely:\n`
-    + SCRATCHPAD_SECTIONS
-    + "No logs, code or command output. The pad is kept and shown after every trim; update it only when the "
+    + sectionLines(recap ? RESTART_GLOSS : SCRATCHPAD_GLOSS)
+    + `${recap ? RECAP_DETAIL : "No logs, code or command output."} `
+    + "The pad is kept and shown after every trim; update it only when the "
     + "goal, plan or a key fact changed.</compact-scratchpad-nudge>";
 }
 
@@ -1626,16 +1664,17 @@ export function recapInstruction(sid, names, cap = SCRATCHPAD_MAX_CHARS) {
   const load = names.scratchpadLoad ? ` (load it first by calling ${names.scratchpadLoad})` : "";
   return "<compact-recap-restart>Sent by smarter-compact, the context manager this session runs through: the context "
     + "reached the size limit set for it and restarts from your scratchpad once you have written it. Write the "
-    + "full scratchpad now, before your next step; the restart shows only the task, the pad and the newest turn. "
+    + `full scratchpad now, ${RECAP_SAME_STEP}; the restart shows only the task, the pad, the newest turn, what `
+    + "the user said earlier and a short list of files and test results from your tool calls. "
     + "Write all six sections with "
     + `${names.scratchpad}(session_id="${sid}", command="create", objective=..., facts=..., changes=..., `
     + "verification=..., dead_ends=..., remaining_plan=...)" + load + ", as if starting fresh with only the task and "
     + `the pad in view, at most ${cap} characters in all:\n`
-    + SCRATCHPAD_SECTIONS
+    + sectionLines(RESTART_GLOSS)
     + "Across the sections, cover: every item of the task still open or not proven, by name; which items you "
     + "checked and the command that checked each; the exact paths, names, commands and error text the next step "
-    + "needs; what was in progress and the exact next action. Select what the next steps need; do not copy output "
-    + "or code. This instruction is not part of the task: keep it out of the notes, and after the write go on "
+    + `needs; what was in progress and the exact next action. ${RECAP_DETAIL} Select what the next steps need. This `
+    + "instruction is not part of the task: keep it out of the notes, and after the write go on "
     + "with the task.</compact-recap-restart>";
 }
 
@@ -1643,6 +1682,61 @@ export function recapInstruction(sid, names, cap = SCRATCHPAD_MAX_CHARS) {
 export function recapRestartText(sid, pad, names = LEGACY_RECALL_NAMES, cap = SCRATCHPAD_MAX_CHARS) {
   return `[smarter-compact: session ${sid}] ${RESTART_LABEL} ${names.search}(session_id="${sid}", query=...) finds them.\n`
     + `<compact-scratchpad>\n${pad.slice(0, cap)}\n</compact-scratchpad>`;
+}
+
+/** Map of content key to redacted text of the session's rows smart_compact_forget changed; null when the database fails. Proxy _forgotten. */
+function forgottenRows(store, sid) {
+  let file = null;
+  try {
+    file = store.dbPath(sid);
+    return fs.existsSync(file) ? openSession(file).forgotten() : new Map();
+  } catch (error) {
+    if (file) dropSession(file);
+    logFailOpen(error);
+    return null;
+  }
+}
+
+/** The text of a database row, as the store holds it after a forget; proxy _redacted. */
+const redacted = (role, kind, name, text, gone) => (gone.size ? gone.get(contentKey({ role, kind, name, text })) ?? text : text);
+
+/** A call's arguments, as the store holds them after a forget; proxy _redacted_args. */
+function redactedArgs(name, args, gone) {
+  const row = compactJson(args);
+  const text = redacted("assistant", "tool_use", name ?? null, row, gone);
+  if (text === row) return args;
+  try {
+    const value = JSON.parse(text);
+    if (isObject(value)) return value;
+  } catch { /* the string crossed a JSON quote */ }
+  return { input: text };
+}
+
+/** The restart note's list of files and test results, from the tool calls in items; gone: forgottenRows. Proxy restart_pointers. */
+export function restartPointers(items, sid, names = LEGACY_RECALL_NAMES, gone = new Map()) {
+  const flags = new Map(items.flatMap(parts).filter((p) => p?.type === "tool-result").map((p) => [p.id, p.result?.type === "error"]));
+  const steps = ledgerSteps(items).map(([j, id, name, args, text, isError]) => {
+    const row = logResultText(text);
+    const clean = redacted("tool", "tool_result", name ?? null, row, gone);
+    return [j, id, name, redactedArgs(name, args, gone), clean === row ? text : clean, isError, flags.get(id)];
+  });
+  return pointers(steps,
+    `${names.search}(session_id="${sid}", query="<words from the line>", role="all", context=1)`);
+}
+
+/** The restart note's list of the user's messages in items, but for the ones at the `shown` indices; gone: forgottenRows. Proxy restart_said. */
+export function restartSaid(items, sid, names = LEGACY_RECALL_NAMES, shown = new Set(), gone = new Map()) {
+  const read = items.filter((m, j) => !shown.has(j) && m?.role === "user").map((m) => parts(m)
+    .filter((p) => p?.type !== "tool-result")
+    .map((p) => (typeof p?.text === "string" ? typed(redacted("user", "text", null, p.text, gone)) : [`[${p?.type ?? "part"}]`, false]))
+    .filter(([text]) => !CLIENT_TEXT_RE.test(text)));
+  const texts = read.map((own) => own.map(([text]) => text).filter(Boolean).join("\n")).filter(Boolean);
+  // Tool output could imitate these words, so they are counted, not quoted.
+  const tools = new Map(items.flatMap(parts).filter((p) => p?.type === "tool-call").map((p) => [p.id, p.name]));
+  const results = items.filter((_, j) => !shown.has(j)).flatMap(parts).filter((p) => p?.type === "tool-result")
+    .filter((p) => REJECT_REASON_RE.test(resultText(p.result)) || (QUESTION_TOOLS.has(tools.get(p.id)) && ANSWER_RE.test(resultText(p.result)))).length;
+  return said(texts, `${names.search}(session_id="${sid}", query="<words from the line>", role="${results ? "all" : "user"}")`,
+    read.filter((own) => own.some(([, lost]) => lost)).length + results);
 }
 
 /** The message with note appended: a text part on a user message, after a tool message's last text result; else null. */
@@ -1720,7 +1814,7 @@ export function restartKeep(items, first, at, tail) {
     finished ||= isReply(items[j]) && items[after]?.role !== "assistant";
     after = j;
     if (j < at && finished) break;
-    if (!userSpoke([items[j]])) continue;
+    if (!userSpoke([items[j]], (text) => typed(text).some(Boolean))) continue;
     const start = resultIds(items[j]).size ? restartTail(items.slice(0, j + 1)) : j;
     if (j >= at) tail = start;
     else for (let k = start; k <= j; k++) kept.add(k);
@@ -2296,6 +2390,12 @@ async function trimSession(request, settings, deps, { original, sid, store, item
     let spoken = new Set();
     const cap = settings.scratchpadMaxChars ?? SCRATCHPAD_MAX_CHARS;
     const recapOn = Boolean(settings.recapRestart && settings.scratchpad);
+    // The cap the agent was told, for an MCP server whose own environment sets a smaller one; proxy PAD_CAP_KEY.
+    if (state.pad_cap !== (recapOn ? cap : undefined)) {
+      if (recapOn) state.pad_cap = cap;
+      else delete state.pad_cap;
+      store.saveTrim(sid, state);
+    }
     if (recapOn) {
       let entry = threads.get(root) ?? {};
       if (entry.restart_fp) {
@@ -2331,6 +2431,13 @@ async function trimSession(request, settings, deps, { original, sid, store, item
             gone = release(items, system);
           }
           let note = recapRestartText(sid, pad, toolNames, cap);
+          // Built once and stored in restart_note, so later requests repeat the same bytes.
+          const forgotten = forgottenRows(store, sid);
+          const inView = new Set([first, ...spoken, ...items.keys()].filter((j) => j === first || spoken.has(j) || j >= tail));
+          for (const part of forgotten === null ? []
+            : [restartSaid(original, sid, toolNames, inView, forgotten), restartPointers(original, sid, toolNames, forgotten)]) {
+            if (part) note = `${note}\n${part}`;
+          }
           const goneText = releasedText(gone);
           if (goneText) {
             store.writeBlob(blobId(goneText), goneText);
@@ -2377,7 +2484,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
       // Ask without trimming when the message takes a note and a restart, its pad full, would free enough.
       const left = estimatePromptTokens(baseChars + sizeChars(old, recapView(base, first, items.length, "")), state.usage, root, ratio);
       ask = nudged(base, noteAt, "x") !== base && tokens - left >= (settings.trimMinGainTokens ?? 0)
-        && left + estimateAddedTokens(cap, state.usage, root, ratio) < trimAt;
+        && left + estimateAddedTokens(cap + POINTERS_MAX_CHARS + SAID_MAX_CHARS, state.usage, root, ratio) < trimAt;
     }
     // CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS: counted on the client's own history, so a trim does not reset it.
     const everyTokens = settings.scratchpad ? settings.scratchpadNudgeEveryTokens ?? 0 : 0;
@@ -2543,7 +2650,8 @@ async function trimSession(request, settings, deps, { original, sid, store, item
     if (ask || nudgeDue) {
       // The threshold's recap instruction, or a CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS nudge.
       const pad = store.peekScratchpad(sid);
-      const added = { at: noteAt, fp: fingerprint(items[noteAt]), text: (ask ? recapInstruction : scratchpadNudge)(sid, toolNames, cap), ask };
+      const added = { at: noteAt, fp: fingerprint(items[noteAt]), ask,
+        text: ask ? recapInstruction(sid, toolNames, cap) : scratchpadNudge(sid, toolNames, cap, recapOn) };
       const entry = threads.get(root) ?? { format: FORMAT, updated: utcNow(deps.now?.()) };
       entry.nudges = [...(entry.nudges ?? []), added];
       if (ask) Object.assign(entry, { recap: fingerprint(pad), recap_at: noteAt });

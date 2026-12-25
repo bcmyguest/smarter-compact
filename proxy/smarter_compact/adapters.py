@@ -17,6 +17,13 @@ from .compress import (
 )
 
 _REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
+# Any spelling of either tag, its end missing too; the group is the slash of a closing one. The name is ASCII, as in JS.
+_REMINDER_TAG_RE = re.compile(r"<\s*(?:(/)\s*)?(?ai:system-reminder\b)(?:[^<>]*>)?")
+# One whole reminder as Claude Code writes it, with the id it may add on both tags.
+_WRAPPED_RE = re.compile(r'<system-reminder((?: id="[0-9a-f]+")?)>\n(.*)\n</system-reminder\1>', re.DOTALL)
+# How Claude Code (2.1.229 to 2.1.353) wraps a message the user sends while the agent works, inside a reminder or bare.
+MID_TURN_HEAD = "The user sent a new message while you were working:\n"
+MID_TURN_TAIL = "\n\nThis is how Claude Code surfaces messages the user sends mid-turn "
 _RESULT_TYPES = ("function_call_output", "custom_tool_call_output", "local_shell_call_output")
 _CALL_TYPES = ("function_call", "custom_tool_call", "local_shell_call")
 # LiteLLM's ChatGPT-subscription pass-through (PR #41522): Codex posts Responses bodies here, and the pre-call hook
@@ -199,6 +206,26 @@ def _litellm_thinking(encrypted):
 
 def strip_reminders(text):
     return _REMINDER_RE.sub("", text).strip()
+
+
+def typed(text):
+    """(the user's own words in one text part, whether it holds other text that may be theirs).
+
+    Hook and tool text can close a reminder, so only a part that is one whole mid-turn message, or the text before the
+    first reminder tag, counts as the user's.
+    """
+    text = text.strip()
+    whole = _WRAPPED_RE.fullmatch(text)
+    if whole and whole[2].startswith(MID_TURN_HEAD) and not _REMINDER_TAG_RE.search(whole[2]):
+        text = whole[2]
+    own, *rest = _REMINDER_TAG_RE.split(text)
+    if own.startswith(MID_TURN_HEAD):
+        sent, tail, bare = own[len(MID_TURN_HEAD):].rpartition(MID_TURN_TAIL)
+        own = sent if tail else bare
+    # Text is outside a reminder unless it sits between an opening tag and a closing one; a mid-turn message may open one.
+    lost = any(part.strip() if slash or not end else part.lstrip().startswith(MID_TURN_HEAD)
+               for slash, part, end in zip(rest[::2], rest[1::2], [*rest[2::2], None]))
+    return own.strip(), lost
 
 
 def wrap_note(text):

@@ -218,6 +218,12 @@ export class SessionDB {
     this.dataVersion = version;
   }
 
+  /** Map of original content key to redacted text, for the rows smart_compact_forget changed (SessionDB.forgotten). */
+  forgotten() {
+    return new Map(this.db.prepare("SELECT f.content_key, m.text FROM forgotten f JOIN messages m ON m.seq = f.message_seq")
+      .all().map((r) => [r.content_key, r.text]));
+  }
+
   /** Dedup key of each row of one request, in order. */
   keys(rows) {
     const seen = new Map();

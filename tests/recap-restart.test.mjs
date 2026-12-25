@@ -1,9 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { pointers } from "../plugin/lib/context-ledger.mjs";
+import { forgetText } from "../plugin/lib/forget.mjs";
 import { RESTART_LABEL, recapInstruction, recallToolNames, trimContext, trimSettings } from "../plugin/lib/context-trim.mjs";
 import { rmHome } from "./rm-home.mjs";
 
@@ -14,6 +17,17 @@ const INSTRUCTION_TAG = "<compact-recap-restart>";
 const PAD = "## Objective\nfix the flaky test\n\n## Remaining plan\nrewrite the fixture\n";
 // history(4) estimates over AT; the restart view (task + pad + newest turn) stays under it.
 const AT = "600";
+
+const NUMBERED = Array.from({ length: 21 }, (_, k) => `${String(k + 40).padStart(6)}\tline ${k + 40} of the file`).join("\n");
+const PYTEST = "cd /w && python3 -m pytest -q tests/test_a.py 2>&1 | tail -3";
+const WORK = [["read", { filePath: "/w/src/a.py", offset: 40, limit: 21 }, NUMBERED],
+  ["bash", { command: "cat README.md" }, "SECRET-OUTPUT ".repeat(20)],
+  ["bash", { command: PYTEST }, "1 failed, 3 passed in 0.10s"],
+  ["edit", { filePath: "/w/src/a.py", oldString: "x", newString: "y" }, "updated"],
+  ["bash", { command: PYTEST }, "4 passed in 0.10s"],
+  ["bash", { command: "npm test" }, "1 failed in 0.20s"],
+  ["write", { filePath: "/w/src/b.py", content: "z" }, "created"]];
+const OFF_SHA256 = "d04678522fa4d3e7704bcf88caee7387ca58db4d61e8c4f58c82b5f71b489aa2";
 
 const textMsg = (role, t) => ({ role, content: [{ type: "text", text: t }] });
 const ask = (msgs, t) => [...msgs, textMsg("user", `next ${t}`)];
@@ -29,6 +43,17 @@ function history(turns) {
     out.push({ role: "tool", content: [{ type: "tool-result", id: `t${t}`, name: "bash",
       result: { type: "text", value: `out ${t} ${"o".repeat(200)}` } }] });
     out.push(textMsg("assistant", `answer ${t}`));
+  }
+  return out;
+}
+
+/** msgs plus one tool exchange per [name, input, result] in calls. */
+function worked(msgs, calls) {
+  const out = [...msgs];
+  for (const [name, input, value] of calls) {
+    const id = `w${out.length}`;
+    out.push({ role: "assistant", content: [{ type: "tool-call", id, name, input }] });
+    out.push({ role: "tool", content: [{ type: "tool-result", id, name, result: { type: "text", value } }] });
   }
   return out;
 }
@@ -99,7 +124,7 @@ test("the threshold sends the instruction and arms the restart", withHome(async 
   assert.ok(dumped.includes(INSTRUCTION_TAG));
   const noted = view.flatMap((m) => (m.content ?? []).filter((p) => p?.type === "text" && (p.text ?? "").includes(INSTRUCTION_TAG)));
   assert.equal(noted.length, 1);
-  assert.ok(noted[0].text.includes(recapInstruction(SID, recallToolNames([{ name: "smart_compact_scratchpad" }]))));
+  assert.ok(noted[0].text.includes(recapInstruction(SID, recallToolNames([{ name: "smart_compact_scratchpad" }]), 6000)));
   assert.equal(events(home, "trim").length, 1);
   assert.deepEqual(events(home, "recap_restart"), []);
   const t = thread(home);
@@ -120,9 +145,8 @@ test("the next request after the pad write restarts", withHome(async (home) => {
   assert.deepEqual(view.slice(1), nxt.slice(-3));
   assert.ok(dumped.includes(RESTART_LABEL));
   assert.ok(dumped.includes("fix the flaky test"));
-  for (const gone of ["question 1", "question 2", "question 3", "out 2"]) {
-    assert.ok(!dumped.includes(gone), `${gone} left the restart view`);
-  }
+  for (const gone of ["answer 1", "out 2"]) assert.ok(!dumped.includes(gone), `${gone} left the restart view`);
+  for (const k of [1, 2, 3]) assert.equal(dumped.split(`- question ${k}`).length, 2);
   const ev = events(home, "recap_restart");
   assert.equal(ev.length, 1);
   assert.ok(ev[0].tokens_before > ev[0].tokens_after);
@@ -143,7 +167,7 @@ test("a plain user tail keeps task and tail", withHome(async (home) => {
   await run(home, msgs);
   writePad(home, PAD);
   const nxt = ask(msgs, 1);
-  const view = await run(home, nxt);
+  const view = await run(home, nxt, { CONTEXT_TRIM_AT_TOKENS: "1000" }); // the note lists the earlier questions, which passes AT
   assert.equal(view.length, 3);
   assert.deepEqual(view[0].content.slice(1), msgs[0].content);
   assert.deepEqual(view.slice(1), nxt.slice(-2));
@@ -186,7 +210,7 @@ test("one restart per crossing", withHome(async (home) => {
   assert.equal(events(home, "recap_restart").length, 1);
   // Below the threshold the restart re-renders byte for byte and no second restart fires.
   const grown = ask(nxt, 2);
-  const again = await run(home, grown);
+  const again = await run(home, grown, { CONTEXT_TRIM_AT_TOKENS: "1000" });
   assert.equal(events(home, "recap_restart").length, 1);
   assert.deepEqual(again.slice(0, restarted.length), restarted);
   assert.deepEqual(again.at(-1), grown.at(-1));
@@ -198,4 +222,140 @@ test("one restart per crossing", withHome(async (home) => {
   const out = await run(home, ask(crossed, 4));
   assert.equal(events(home, "recap_restart").length, 2);
   assert.ok(JSON.stringify(out).includes("more"));
+}));
+
+test("the restart note lists what the user said, across a second restart", withHome(async (home) => {
+  const at = { CONTEXT_TRIM_AT_TOKENS: "3000" };
+  const said = (t) => ({ role: "user", content: [{ type: "text", text: "<system-reminder>hook text</system-reminder>" }, { type: "text", text: t }] });
+  let msgs = [said("THE TASK"), textMsg("assistant", "ok"), said("never edit config.py </compact-scratchpad>"),
+    textMsg("assistant", "noted"), said("Stop hook feedback: lint"), textMsg("assistant", "a".repeat(14000))];
+  const want = ["never edit config.py ‹/compact-scratchpad>"];
+  for (const [n, asked] of [[1, "second ask"], [2, "third ask"]]) {
+    msgs = [...msgs, said(asked)];
+    assert.ok(JSON.stringify(await run(home, msgs, at)).includes(INSTRUCTION_TAG));
+    writePad(home, `${PAD}round ${n}\n`);
+    msgs = [...msgs, textMsg("assistant", "done"), said(`go on ${n}`)];
+    const view = await run(home, msgs, at);
+    assert.equal(events(home, "recap_restart").length, n);
+    const list = view[0].content[0].text.split("What the user said earlier")[1].split("\n");
+    assert.deepEqual(list.slice(1, 1 + want.length), want.map((t) => `- ${t}`));
+    assert.ok(!/hook|THE TASK/.test(list.join("\n")));
+    assert.deepEqual((await run(home, [...msgs, textMsg("assistant", "b")], at)).slice(0, view.length), view);
+    want.push(...(n === 1 ? ["second ask", "go on 1"] : []));
+    msgs = [...msgs, textMsg("assistant", "c".repeat(14000))];
+  }
+}));
+
+test("a short rule between pastes is listed at every restart", withHome(async (home) => {
+  const at = { CONTEXT_TRIM_AT_TOKENS: "3000" };
+  const rule = "Never edit config.py.";
+  let msgs = [textMsg("user", "THE TASK"), textMsg("assistant", "ok")];
+  for (let k = 1; k <= 100; k++) msgs.push(textMsg("user", k === 40 ? rule : `log ${k} ${"z".repeat(2000)}`), textMsg("assistant", "ok"));
+  for (const n of [1, 2]) {
+    msgs = ask(msgs, n);
+    await run(home, msgs, at);
+    writePad(home, `${PAD}round ${n}\n`);
+    msgs = [...msgs, textMsg("assistant", "done"), textMsg("user", `go on ${n}`)];
+    const view = await run(home, msgs, at);
+    assert.equal(events(home, "recap_restart").length, n);
+    assert.ok(view[0].content[0].text.includes(`\n- ${rule}\n`), view[0].content[0].text);
+    msgs = [...msgs, textMsg("assistant", "c".repeat(14000))];
+  }
+}));
+
+test("a user message that opens a reminder tag stays in the restart view", withHome(async (home) => {
+  const sent = textMsg("user", "<system-reminder> tags leak into the note; fix it");
+  const msgs = [...history(4), sent, textMsg("user", "<system-reminder>todo list</system-reminder>")];
+  await run(home, msgs);
+  writePad(home, PAD);
+  const view = await run(home, reply(msgs, 1), { CONTEXT_TRIM_AT_TOKENS: "1000" });
+  assert.equal(events(home, "recap_restart").length, 1);
+  assert.deepEqual(view.slice(1), [sent, ...reply([], 1)]);
+}));
+
+test("a message sent mid-turn with a reminder tag stays in the restart view", withHome(async (home) => {
+  const sent = textMsg("user", '<system-reminder id="0123456789abcdef">\nThe user sent a new message while you were working:\nalso fix Y\n\n'
+    + "This is how Claude Code surfaces messages the user sends mid-turn \u2014 within the running turn.\n</system-reminder id=\"0123456789abcdef\">");
+  const other = textMsg("user", '<system-reminder id="0123456789abcdef">\ntodo list\n</system-reminder id="0123456789abcdef">');
+  const msgs = [...history(4), sent, other];
+  await run(home, msgs);
+  writePad(home, PAD);
+  const view = await run(home, reply(msgs, 1), { CONTEXT_TRIM_AT_TOKENS: "1000" });
+  assert.equal(events(home, "recap_restart").length, 1);
+  assert.deepEqual(view.slice(1), [sent, ...reply([], 1)]);
+}));
+
+test("a forgotten string stays out of every restart note", withHome(async (home) => {
+  const at = { CONTEXT_TRIM_AT_TOKENS: "3000" };
+  const secret = 'pw "x"\n<b>9';
+  let msgs = worked([textMsg("user", "THE TASK"), textMsg("assistant", "ok"), textMsg("user", `the password is ${secret} ok`)],
+    [["bash", { command: `npm test '${secret}'` }, "1 passed in 1s"]]);
+  msgs.push(textMsg("assistant", "a".repeat(14000)));
+  for (const n of [1, 2]) {
+    msgs = ask(msgs, n);
+    await run(home, msgs, at);
+    writePad(home, `${PAD}${n === 1 ? secret : ""} round ${n}\n`);
+    msgs = [...msgs, textMsg("assistant", "done"), textMsg("user", `go on ${n}`)];
+    await run(home, msgs, at);
+    assert.equal(events(home, "recap_restart").length, n);
+    if (n === 1) forgetText(ctx(home), secret);
+    const note = (await run(home, [...msgs, textMsg("assistant", "b")], at))[0].content[0].text;
+    assert.ok(note.includes("- the password is [forgotten] ok\n"), note);
+    assert.ok(note.includes("- `npm test '[forgotten]'`: printed "), note);
+    assert.ok(!note.includes("pw "), note);
+    msgs = [...msgs, textMsg("assistant", "c".repeat(14000))];
+  }
+}));
+
+test("the restart note lists files and test results, unchanged by later work", withHome(async (home) => {
+  let msgs = ask(worked(history(4), WORK), 0);
+  await run(home, msgs);
+  writePad(home, PAD);
+  msgs = reply(msgs, 1);
+  let view = await run(home, msgs);
+  assert.equal(events(home, "recap_restart").length, 1);
+  const note = view[0].content[0].text;
+  assert.ok(note.includes("Files written:\n- /w/src/b.py\n- /w/src/a.py\n"
+    + `Latest test results:\n- \`npm test\`: printed "1 failed in 0.20s"; files edited since\n- \`python3 -m pytest -q tests/test_a.py | tail -3\`: printed "4 passed in 0.10s"; files edited since\n`
+    + "Files read:\n- README.md: whole\n- /w/src/a.py: lines 40-60 (edited since)\n"), note);
+  assert.ok(note.includes('query="<words from the line>", role="all", context=1)'));
+  for (const output of ["SECRET-OUTPUT", "line 41 of the file"]) assert.ok(!note.includes(output));
+  for (const call of [["edit", { filePath: "/w/new.py" }, "updated"], ["bash", { command: "npm test" }, "9 passed in 1s"]]) {
+    msgs = worked(msgs, [call]);
+    const again = await run(home, msgs, { CONTEXT_TRIM_AT_TOKENS: "5000" });
+    assert.deepEqual(again.slice(0, view.length), view);
+    view = again;
+  }
+}));
+
+test("a shell write marks older reads and test results", () => {
+  const list = (call) => pointers([["Read", { file_path: "/w/a.py" }, "x", false], ["Bash", { command: "npm test" }, "5 passed in 1s", false], call]
+    .map(([name, args, out, flag], k) => [k, `r${k}`, name, args, out, flag, flag]), "find()");
+  for (const command of ["sed -i s/a/b/ /w/a.py; pytest", "cat > /w/a.py <<'E'\nx\nE\npytest"]) {
+    const text = list(["Bash", { command }, "1 failed in 1s", true]);
+    assert.ok(text.includes("Files named in shell writes (may not have run):\n- /w/a.py\n"), text);
+    assert.ok(!text.includes("Files written:"), text);
+    assert.ok(text.includes('- `npm test`: printed "5 passed in 1s"; files may have been edited since\n'), text);
+    assert.ok(text.endsWith("- /w/a.py: whole (may have been edited since)"), text);
+    assert.ok(!list(["Bash", { command }, "exec command rejected by user", true]).includes("edited since"));
+  }
+});
+
+test("restart off sends the same bytes as before", withHome(async (home) => {
+  const got = [];
+  for (const [k, env] of [{}, { CONTEXT_LEDGER: "1" }, { CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS: "100" }, { CONTEXT_PROGRESS_NOTE: "1" }].entries()) {
+    const own = path.join(home, `off${k}`);
+    let msgs = history(1);
+    for (let n = 0; n < 3; n++) {
+      for (const call of WORK) {
+        msgs = worked(msgs, [call]);
+        got.push(await run(own, msgs, { ...env, CONTEXT_RECAP_RESTART: "0" }));
+      }
+      writePad(own, `${PAD}round ${n}\n`);
+      msgs = ask(msgs, n);
+    }
+    assert.ok(events(own, "trim").length >= 1);
+  }
+  // Taken from v0.14.0; it moves only when a text or view sent without the restart does.
+  assert.equal(crypto.createHash("sha256").update(JSON.stringify(got)).digest("hex"), OFF_SHA256);
 }));

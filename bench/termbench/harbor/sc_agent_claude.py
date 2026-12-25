@@ -172,8 +172,8 @@ class ScClaudeSmarterCompact(ScClaudeBase):
             f"grep -q {name} {REPO}/proxy/smarter_compact/settings.py || "
             f"{{ echo 'FATAL: mounted proxy lacks {name}'; exit 1; }}; "
             for name in self.REQUIRES_PROXY_SETTINGS)
-        # The MCP server reads the pad cap from its own environment.
-        mcp_env = {**self.MCP_ENV, **{k: v for k, v in self.extra_env.items() if k == "CONTEXT_SCRATCHPAD_MAX_CHARS"}}
+        # The MCP server reads the pad cap, and the restart that raises it, from its own environment.
+        mcp_env = {**self.MCP_ENV, **{k: v for k, v in self.extra_env.items() if k in ("CONTEXT_SCRATCHPAD_MAX_CHARS", "CONTEXT_RECAP_RESTART", "CONTEXT_EVICTION")}}
         recall = (
             # The plugin's MCP server loads from $HOME/.claude's marketplace, invisible under
             # CLAUDE_CONFIG_DIR; register it user-scoped there (Harbor writes this file only

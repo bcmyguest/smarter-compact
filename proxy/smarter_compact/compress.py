@@ -93,19 +93,31 @@ def result_blob_id(text):
     return compressed_blob_id(text) or blob_id(text)
 
 
+def _outcome_lines(text):
+    """(line, whether it is a runner's summary (_SUMMARY_RE)) of each line of a test run's output, as a terminal shows it."""
+    ran = False
+    for line in (_ANSI_RE.sub("", text) if "\x1b" in text else text).split("\n"):
+        line = line.rstrip("\r").rsplit("\r", 1)[-1].strip(" \t")
+        found = bool(_SUMMARY_RE.search(line) or (ran and _VERDICT_RE.search(line)))
+        if found:
+            ran = line.startswith("Ran ")
+        yield line, found
+
+
+def summary_lines(text):
+    """[(line, whether it names a failure)] a test runner's summary lines in text, for the restart note's evidence."""
+    return [(line.strip("= "), bool(_FAILED_RE.search(line))) for line, found in _outcome_lines(text) if found]
+
+
 @functools.lru_cache(maxsize=256)  # a trim renders each result many times
 def run_outcome(text):
     """(outcome, failed, passed) of a test run's output, else None when no line is a runner's summary (_SUMMARY_RE).
     outcome: the summary lines and, for a failed run, the failing tests' names, as printed, at most OUTCOME_MAX_CHARS."""
     summary, names, exits = [], [], []
-    ran = bare_fail = False
-    for line in (_ANSI_RE.sub("", text) if "\x1b" in text else text).split("\n"):
-        line = line.rstrip("\r").rsplit("\r", 1)[-1].strip(" \t")
-        if not line:
-            continue
-        if _SUMMARY_RE.search(line) or (ran and _VERDICT_RE.search(line)):
+    bare_fail = False
+    for line, found in _outcome_lines(text):
+        if found:
             summary.append(line)
-            ran = line.startswith("Ran ")
         elif _EXIT_CODE_RE.search(line):
             exits.append(line)
         elif line == "FAIL":

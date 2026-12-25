@@ -244,19 +244,26 @@ class LongNotesTests(Base):
         view = self.restart_after(msgs)
         self.assertEqual(view[1], FIX_Y)
         self.assertEqual(len(view), 4)
-        self.assertNotIn("answered long ago", json.dumps(view))
+        # The answered one is in the note's list only.
+        self.assertEqual(json.dumps(view).count("answered long ago"), 1)
+        self.assertIn("(still applies unless they changed it):\\n- answered long ago\\n", json.dumps(view[0]))
 
     def test_a_restart_keeps_user_text_sent_with_a_tool_result_but_no_reminder(self):
         def noted(k, text):
             call, result = step(k, 100)
             return [call, {**result, "content": [*result["content"], {"type": "text", "text": text}]}]
 
-        msgs, _ = self.grow([TASK, *step(500), *noted(501, "also fix Y"),
-                             *noted(502, "<system-reminder>todo list</system-reminder>")],
-                            lambda v: RECAP_TAG in json.dumps(v), self.recap)
-        view = self.restart_after(msgs)
-        self.assertEqual(view[1:3], noted(501, "also fix Y"))
-        self.assertEqual(len(view), 5)
+        mid_turn = ("<system-reminder>\nThe user sent a new message while you were working:\nalso fix Y\n\nThis is how Claude Code "
+                    "surfaces messages the user sends mid-turn \u2014 within the running turn.\n</system-reminder>")
+        for text in ("also fix Y", mid_turn, "<system-reminder> tags leak into the note; fix it"):
+            shutil.rmtree(self.ctx, ignore_errors=True)
+            msgs, _ = self.grow([TASK, *step(500), *noted(501, text),
+                                 *noted(502, "<system-reminder>todo list</system-reminder>"),
+                                 *noted(503, '<system-reminder id="0123456789abcdef">\nhook\n</system-reminder id="0123456789abcdef">')],
+                                lambda v: RECAP_TAG in json.dumps(v), self.recap)
+            view = self.restart_after(msgs)
+            self.assertEqual(view[1:3], noted(501, text))
+            self.assertEqual(len(view), 5)
 
     def test_a_long_pad_rides_ordinary_trims_whole(self):
         self.pad(LONG_PAD)

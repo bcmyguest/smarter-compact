@@ -89,6 +89,16 @@ test("OpenCode 2: the scratchpad cap reaches the MCP server when set", async () 
   }
 });
 
+test("OpenCode 2: the recap restart flag reaches the MCP server, whose pad cap follows it", async () => {
+  for (const on of [undefined, "1"]) {
+    const home = isolate({ SMARTER_COMPACT_AUTO_PROXY: "0", ...(on ? { CONTEXT_RECAP_RESTART: on, CONTEXT_EVICTION: on } : {}) });
+    const { ctx, mcp } = fakeCtx(home);
+    (await setup(ctx, {}))();
+    assert.equal(mcp[0].config.environment.CONTEXT_RECAP_RESTART, on);
+    assert.equal(mcp[0].config.environment.CONTEXT_EVICTION, on);
+  }
+});
+
 test("OpenCode 2: the context hook adds the recap notice on every request, only with recap restart on", async () => {
   for (const on of [false, true]) {
     const home = isolate({ SMARTER_COMPACT_AUTO_PROXY: "0", ...(on ? { CONTEXT_RECAP_RESTART: "1" } : {}) });

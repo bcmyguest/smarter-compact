@@ -16,7 +16,8 @@ import { embeddingEndpoint, queryText } from "../local-embedding.mjs";
 import { FORGET_MIN_CHARS, FORGOTTEN, forgetText } from "../forget.mjs";
 import { contextStoreEnvFromConfig } from "../context-config.mjs";
 import {
-  SCRATCHPAD_MAX_CHARS, contextRoot as hookContextRoot, sanitizeSessionId as hookSanitizeSessionId, scratchpadMaxChars,
+  SCRATCHPAD_MAX_CHARS, contextRoot as hookContextRoot, RESTART_GLOSS, SCRATCHPAD_GLOSS, askedPadChars, restartPadOn,
+  sanitizeSessionId as hookSanitizeSessionId, scratchpadMaxChars,
 } from "../context-store.mjs";
 import {
   DB_SUFFIX, EVENT_WINDOW_HOURS, SCHEMA_VERSION, fetchEmbeddings, maybeSweepContextStore, nearest, proxyCodeVersion,
@@ -67,15 +68,6 @@ const SCRATCHPAD_SECTION_SUM = Object.values(SCRATCHPAD_SECTION_MAX).reduce((a, 
 // A section's closing tag, or </parameter>, then a line break before a section's opening tag, or the end of the text.
 const SCRATCHPAD_SEAM = ((names) => new RegExp(`</(?:(${names})|parameter)>(?:[^\\S\\n]*\\n\\s*<(?:(${names})|parameter name="(${names})")>|\\s*$)`, "g"))(
   SCRATCHPAD_SECTIONS.join("|"));
-// What each section holds; the tool schema and the nudge teach the same list.
-const SCRATCHPAD_GLOSS = {
-  objective: "the goal and how it is checked",
-  facts: "facts you would otherwise re-discover (paths, commands, values) and decisions and why",
-  changes: "files you wrote (paths) and what each holds",
-  verification: "what you ran and what passed or failed",
-  dead_ends: "approaches that failed and why",
-  remaining_plan: "your next steps",
-};
 // Heading text back to its section key, for reading a pad file.
 const SCRATCHPAD_KEYS_BY_HEADING = Object.fromEntries(Object.entries(SCRATCHPAD_HEADINGS).map(([key, head]) => [head, key]));
 /** Words that may not appear outside string literals and quoted identifiers in smart_compact_sql. */
@@ -206,9 +198,9 @@ export const CONTEXT_STORE_MCP_TOOLS = [
     description:
       "Only when the user asks you to forget something (a pasted key, password or other secret): replace every "
       + `occurrence of text in the stored context with ${FORGOTTEN}, in message rows, their search indexes and vectors, `
-      + "blob files and scratchpads. Pass session_id to clean one session; omit it to clean every session. It cannot "
+      + "blob files, scratchpads and saved trim notes. Pass session_id to clean one session; omit it to clean every session. It cannot "
       + "reach copies outside the store: tell the user the text is still in your live context until it is trimmed, and in "
-      + "the agent's own transcript files. Returns how many rows, blobs and scratchpads changed.",
+      + "the agent's own transcript files. Returns how many rows, blobs, scratchpads and notes changed.",
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: "object",
@@ -224,22 +216,23 @@ export const CONTEXT_STORE_MCP_TOOLS = [
 
 export const CONTEXT_STORE_TOOL_NAMES = new Set(CONTEXT_STORE_MCP_TOOLS.map((t) => t.name));
 
-/** Each section's cap under a pad cap of max characters: the default caps in proportion, headings left out; null above the default, where only the total counts. */
-function sectionCaps(max) {
-  if (max > SCRATCHPAD_MAX_CHARS) return null;
+/** Each section's cap under a pad cap of max characters: the default caps in proportion, headings left out; null above the default or with the restart on (recap), where only the total counts. */
+function sectionCaps(max, recap = false) {
+  if (recap || max > SCRATCHPAD_MAX_CHARS) return null;
   const room = max - (SCRATCHPAD_MAX_CHARS - SCRATCHPAD_SECTION_SUM);
   return Object.fromEntries(Object.entries(SCRATCHPAD_SECTION_MAX)
     .map(([key, cap]) => [key, Math.floor((cap * room) / SCRATCHPAD_SECTION_SUM)]));
 }
 
-/** The scratchpad tool as listed under a pad cap of max characters. */
-const scratchpadTool = (max, caps = sectionCaps(max)) => ({
+/** The scratchpad tool as listed under a pad cap of max characters; recap: CONTEXT_RECAP_RESTART, whose notes stand in for the turns. */
+const scratchpadTool = (max, recap = false, caps = sectionCaps(max, recap), gloss = recap ? RESTART_GLOSS : SCRATCHPAD_GLOSS) => ({
   name: "smart_compact_scratchpad",
   title: "Task scratchpad that survives context trims",
   description:
     "A small per-session notes file for your own task state, in six sections: "
-    + SCRATCHPAD_SECTIONS.map((key) => `${key} (${SCRATCHPAD_GLOSS[key]})`).join(", ")
-    + "; no logs, code or command output. It persists across context trims and every trim note shows it: write it "
+    + SCRATCHPAD_SECTIONS.map((key) => `${key} (${gloss[key]})`).join(", ")
+    + `${recap ? "; no long output" : "; no logs, code or command output"}. `
+    + "It persists across context trims and every trim note shows it: write it "
     + "once, then update it when the goal, plan or a key fact changes. update sets every section you pass (an "
     + "omitted one keeps its value, an empty string clears it); create replaces the whole pad with file_text or "
     + "with the sections you pass; view returns numbered lines; str_replace needs old_str to occur exactly once; "
@@ -256,7 +249,7 @@ const scratchpadTool = (max, caps = sectionCaps(max)) => ({
       file_text: { type: "string", description: "create: the pad's full text; free text without section headings reads as the facts section" },
       ...Object.fromEntries(SCRATCHPAD_SECTIONS.map((key) => [key, {
         type: "string",
-        description: `${key}: ${SCRATCHPAD_GLOSS[key]}${caps ? `; at most ${caps[key]} characters` : ""}`,
+        description: `${key}: ${gloss[key]}${caps ? `; at most ${caps[key]} characters` : ""}`,
       }])),
       old_str: { type: "string", description: "str_replace: text that occurs exactly once in the pad" },
       new_str: { type: "string", description: "str_replace: its replacement (default empty)" },
@@ -277,7 +270,8 @@ export function scratchpadEnabled(env = process.env) {
 
 /** The tools this server lists: the scratchpad only with CONTEXT_SCRATCHPAD on, so other tool lists stay unchanged. */
 export function contextStoreTools(env = process.env) {
-  return scratchpadEnabled(env) ? [...CONTEXT_STORE_MCP_TOOLS, scratchpadTool(scratchpadMaxChars(env))] : CONTEXT_STORE_MCP_TOOLS;
+  if (!scratchpadEnabled(env)) return CONTEXT_STORE_MCP_TOOLS;
+  return [...CONTEXT_STORE_MCP_TOOLS, scratchpadTool(scratchpadMaxChars(env), restartPadOn(env))];
 }
 
 /** `$SMARTER_COMPACT_STATE_DIR/context` (trimmed), read at call time; same resolver as the hooks. */
@@ -812,12 +806,13 @@ function forget(args, env) {
   const r = forgetText(contextRoot(env), args.text, { sessionIds });
   const rows = r.sessions.reduce((n, s) => n + s.rows, 0);
   return {
-    forgotten: rows + r.blobs + r.scratchpads > 0,
+    forgotten: rows + r.blobs + r.scratchpads + r.notes > 0,
     rows,
     sessions_changed: r.sessions.filter((s) => s.rows > 0).map((s) => s.session_id),
     sessions_searched: r.sessions.length,
     blobs: r.blobs,
     scratchpads: r.scratchpads,
+    notes: r.notes,
     note: "Copies outside the store are untouched: the live context until it is trimmed, and the agent's own transcript files.",
   };
 }
@@ -904,8 +899,11 @@ function sectionUpdates(args, command, caps) {
 
 /** smart_compact_scratchpad: view/update/create/str_replace/insert on the session's pad, capped at CONTEXT_SCRATCHPAD_MAX_CHARS. */
 function scratchpad(args, env) {
-  const max = scratchpadMaxChars(env);
   const sid = sanitizeSessionId(args.session_id);
+  const asked = askedPadChars(contextRoot(env), sid);
+  const max = Math.max(scratchpadMaxChars(env), asked);
+  // A recorded cap means that the session restarts, though this server may not see the setting.
+  const caps = sectionCaps(max, restartPadOn(env) || asked > 0);
   const command = String(args.command ?? "");
   if (!SCRATCHPAD_COMMANDS.includes(command)) throw new Error(`command must be one of ${SCRATCHPAD_COMMANDS.join(", ")}`);
   const file = scratchpadPath(env, sid);
@@ -925,13 +923,13 @@ function scratchpad(args, env) {
     const lines = text ? text.split("\n").map((line, i) => `${String(i + 1).padStart(6)}\t${line}`).join("\n") : "";
     return { session_id: sid, chars: text.length, max_chars: max, text: lines };
   } else if (command === "create") {
-    const given = sectionUpdates(fields, command, sectionCaps(max));
+    const given = sectionUpdates(fields, command, caps);
     if (Object.keys(given).length && typeof args.file_text === "string") {
       throw new Error("create takes file_text or section fields, not both");
     }
     next = Object.keys(given).length ? renderPad(given) : string("file_text");
   } else if (command === "update") {
-    const given = sectionUpdates(fields, command, sectionCaps(max));
+    const given = sectionUpdates(fields, command, caps);
     if (!Object.keys(given).length) throw new Error(`update needs at least one of ${SCRATCHPAD_SECTIONS.join(", ")}`);
     next = renderPad({ ...parsePad(text), ...given });
   } else if (command === "str_replace") {
