@@ -4,8 +4,8 @@ Smart compaction needs something that **sees and rewrites the model request** be
 
 | Tier | Agents | How |
 | --- | --- | --- |
-| **Full trim (proxy)** | Claude Code, Codex, OpenCode 1 | `smarter-compact enable` points the CLI at the loopback LiteLLM proxy; every turn is stored and older turns drop off the wire at the token threshold ([context proxy](context-proxy.md)). |
-| **Full trim (in-process)** | OpenCode 2, Pi | JS port of the trim core in the agent's **`context` hook**, with prose strip, observation masking and the progress note. No proxy URL. |
+| **Full trim (proxy)** | Claude Code, Codex, OpenCode 1 | `smarter-compact enable` points the CLI at the loopback LiteLLM proxy; every turn is stored and at the token threshold older turns drop off the wire, by default through a [recap restart](context-management.md#recap-restart) (`CONTEXT_RECAP_RESTART=0` turns it off) ([context proxy](context-proxy.md)). |
+| **Full trim (in-process)** | OpenCode 2, Pi | JS port of the trim core in the agent's **`context` hook**, with the recap restart, prose strip, observation masking and the progress note. No proxy URL. |
 | **Search only** | Cursor Agent, Copilot CLI | MCP tools and session hooks; the model context is not trimmed. |
 | **Pad across compaction (hooks only)** | Claude Code, Codex | No proxy. `smarter-compact hooks install` re-injects the scratchpad after the agent's own compaction; search stays on MCP. |
 
@@ -30,4 +30,4 @@ Claude Code keeps its own auto-compact as a safety net if the proxy is down. `/c
 - `SessionStart` with matcher `compact` returns the session's rendered scratchpad as `additionalContext`; Claude Code and Codex both deliver it to the model after a compaction.
 - `PreCompact` (Claude Code only) prints the pad as the compaction summary's instructions, so the summary keeps its facts. Codex's `PreCompact` ignores hook stdout ([Codex hooks](https://learn.chatgpt.com/docs/hooks.md)), so Codex gets the pad return without the summary instructions.
 
-What this tier loses against the proxy: the trim itself, tool-result compression, the recall pointers and the scratchpad nudge. `smarter-compact hooks uninstall` removes the entries; Codex still requires hook trust (`/hooks`).
+What this tier loses against the proxy: the trim itself, tool-result compression, the recall pointers, the recap restart and the scratchpad nudge. `smarter-compact hooks uninstall` removes the entries; Codex still requires hook trust (`/hooks`).

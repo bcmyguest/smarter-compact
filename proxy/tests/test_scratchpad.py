@@ -52,7 +52,7 @@ class ScratchpadTests(Base):
 
     def on(self, msgs, tools=({"name": "Bash"}, {"name": "smart_compact_scratchpad"}), **kw):
         request = {**anth_request(copy.deepcopy(msgs)), "tools": [dict(t) for t in tools]}
-        return self.run_req(request, scratchpad=True, scratchpad_nudge_at=LOW, **kw)
+        return self.run_req(request, scratchpad=True, recap_restart=False, scratchpad_nudge_at=LOW, **kw)
 
     def nudged(self, out):
         return [j for j, m in enumerate(out["messages"]) if NUDGE_TAG in json.dumps(m)]

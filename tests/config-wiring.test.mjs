@@ -90,7 +90,7 @@ test("OpenCode 2: the scratchpad cap reaches the MCP server when set", async () 
 });
 
 test("OpenCode 2: the recap restart flag reaches the MCP server, whose pad cap follows it", async () => {
-  for (const on of [undefined, "1"]) {
+  for (const on of [undefined, "1", "0"]) {
     const home = isolate({ SMARTER_COMPACT_AUTO_PROXY: "0", ...(on ? { CONTEXT_RECAP_RESTART: on, CONTEXT_EVICTION: on } : {}) });
     const { ctx, mcp } = fakeCtx(home);
     (await setup(ctx, {}))();
@@ -99,9 +99,9 @@ test("OpenCode 2: the recap restart flag reaches the MCP server, whose pad cap f
   }
 });
 
-test("OpenCode 2: the context hook adds the recap notice on every request, only with recap restart on", async () => {
+test("OpenCode 2: the context hook adds the recap notice on every request, unless recap restart is off", async () => {
   for (const on of [false, true]) {
-    const home = isolate({ SMARTER_COMPACT_AUTO_PROXY: "0", ...(on ? { CONTEXT_RECAP_RESTART: "1" } : {}) });
+    const home = isolate({ SMARTER_COMPACT_AUTO_PROXY: "0", ...(on ? {} : { CONTEXT_RECAP_RESTART: "0" }) });
     const { ctx, hooks } = fakeCtx(home);
     const stop = await setup(ctx, {});
     const sent = [];

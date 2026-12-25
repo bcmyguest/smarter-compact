@@ -901,7 +901,8 @@ function sectionUpdates(args, command, caps) {
 function scratchpad(args, env) {
   const sid = sanitizeSessionId(args.session_id);
   const asked = askedPadChars(contextRoot(env), sid);
-  const max = Math.max(scratchpadMaxChars(env), asked);
+  // Without the restart a trim cuts the pad to its own cap, so this server takes no more than that.
+  const max = Math.min(Math.max(scratchpadMaxChars(env), asked), askedPadChars(contextRoot(env), sid, "pad_limit") || Infinity);
   // A recorded cap means that the session restarts, though this server may not see the setting.
   const caps = sectionCaps(max, restartPadOn(env) || asked > 0);
   const command = String(args.command ?? "");

@@ -363,7 +363,7 @@ export function trimSettings(env = process.env, home = env.HOME) {
     scratchpadNudgeEveryTokens: Math.max(int("CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS", 0), 0),
     // The pad's cap in characters; the MCP server reads the same variable (CONTEXT_SCRATCHPAD_MAX_CHARS).
     scratchpadMaxChars: scratchpadMaxChars(env),
-    // Recap restart: at the threshold write the whole pad, then restart to task + pad + newest turn (CONTEXT_RECAP_RESTART=1).
+    // Recap restart: at the threshold write the whole pad, then restart to task + pad + newest turn (CONTEXT_RECAP_RESTART=0 turns it off).
     recapRestart: recapRestartOn(env),
     // Each trim first clears every tool result but the newest N, keeping all turns and calls; 0 is off.
     clearKeepResults: Math.max(int("CONTEXT_CLEAR_KEEP_RESULTS", 10), 0),
@@ -2390,11 +2390,14 @@ async function trimSession(request, settings, deps, { original, sid, store, item
     let spoken = new Set();
     const cap = settings.scratchpadMaxChars ?? SCRATCHPAD_MAX_CHARS;
     const recapOn = Boolean(settings.recapRestart && settings.scratchpad);
-    // The cap the agent was told, for an MCP server whose own environment sets a smaller one; proxy PAD_CAP_KEY.
-    if (state.pad_cap !== (recapOn ? cap : undefined)) {
-      if (recapOn) state.pad_cap = cap;
-      else delete state.pad_cap;
-      store.saveTrim(sid, state);
+    // The cap the agent was told, for an MCP server whose own environment sets another; proxy PAD_CAP_KEY, PAD_LIMIT_KEY.
+    if (settings.scratchpad && scratchpadAvailable(toolNames, original)) {
+      const [told, other] = recapOn ? ["pad_cap", "pad_limit"] : ["pad_limit", "pad_cap"];
+      if (state[told] !== cap || other in state) {
+        state[told] = cap;
+        delete state[other];
+        store.saveTrim(sid, state);
+      }
     }
     if (recapOn) {
       let entry = threads.get(root) ?? {};

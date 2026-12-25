@@ -823,7 +823,8 @@ class RecapRestartTests(Base):
         self.assertLess(time.monotonic() - start, 2)
 
     def test_the_pad_cap_is_larger_with_the_restart_on(self):
-        for env, want in (({}, 2500), ({"CONTEXT_RECAP_RESTART": "1"}, 6000), ({"CONTEXT_RECAP_RESTART": ""}, 2500),
+        for env, want in (({}, 6000), ({"CONTEXT_RECAP_RESTART": "1"}, 6000), ({"CONTEXT_RECAP_RESTART": ""}, 6000),
+                          ({"CONTEXT_RECAP_RESTART": "0"}, 2500), ({"CONTEXT_EVICTION": "1"}, 2500),
                           ({"CONTEXT_RECAP_RESTART": "1", "CONTEXT_SCRATCHPAD_MAX_CHARS": "2500"}, 2500),
                           ({"CONTEXT_RECAP_RESTART": "1", "CONTEXT_SCRATCHPAD_MAX_CHARS": "12k"}, 6000),
                           ({"CONTEXT_RECAP_RESTART": "1", "CONTEXT_EVICTION": "1"}, 2500)):

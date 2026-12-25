@@ -136,7 +136,7 @@ def _scratchpad_max_chars(env):
     low, high = SCRATCHPAD_MAX_CHARS_RANGE
     if low <= value <= high:
         return value
-    restarts = _flag(env, "CONTEXT_RECAP_RESTART", "0") and not _flag(env, "CONTEXT_EVICTION", "0")
+    restarts = _flag(env, "CONTEXT_RECAP_RESTART") and not _flag(env, "CONTEXT_EVICTION", "0")
     return RESTART_SCRATCHPAD_MAX_CHARS if restarts else DEFAULT_SCRATCHPAD_MAX_CHARS
 
 
@@ -246,8 +246,8 @@ class Settings:
     eviction_keep: int = DEFAULT_EVICTION_KEEP
     # Recap restart replaces the threshold trim: at the threshold the agent is told to write the whole six-section
     # pad, and the next request after that write restarts to system prompt + task + pad + newest turn
-    # (CONTEXT_RECAP_RESTART=1; needs scratchpad on; docs/context-management.md#recap-restart).
-    recap_restart: bool = False
+    # (CONTEXT_RECAP_RESTART=0 turns it off; needs scratchpad on; docs/context-management.md#recap-restart).
+    recap_restart: bool = True
     # Each new trim appends a mechanical progress note (edited files, build/test runs) (CONTEXT_PROGRESS_NOTE=0 turns it off).
     progress_note: bool = True
     # Agent scratchpad: one nudge near the threshold, the pad in every trim note (CONTEXT_SCRATCHPAD, default on).
@@ -334,7 +334,7 @@ class Settings:
             eviction=_flag(env, "CONTEXT_EVICTION", "0"),
             eviction_batch=_positive_int(env, "CONTEXT_EVICTION_BATCH", DEFAULT_EVICTION_BATCH),
             eviction_keep=_positive_int(env, "CONTEXT_EVICTION_KEEP", DEFAULT_EVICTION_KEEP),
-            recap_restart=_flag(env, "CONTEXT_RECAP_RESTART", "0"),
+            recap_restart=_flag(env, "CONTEXT_RECAP_RESTART"),
             progress_note=_flag(env, "CONTEXT_PROGRESS_NOTE"),
             scratchpad=_flag(env, "CONTEXT_SCRATCHPAD"),
             scratchpad_nudge_at=_fraction(env, "CONTEXT_SCRATCHPAD_NUDGE_AT", DEFAULT_SCRATCHPAD_NUDGE_AT),
