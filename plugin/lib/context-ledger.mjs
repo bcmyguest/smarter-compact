@@ -21,7 +21,7 @@ const LOG_AFTER = 8;
 export const LOG_TAIL_LINES = 40;
 const LOG_MATCH_MAX_CHARS = 8000;
 const LOG_SIGNATURE_RE = new RegExp("^=+ (?:test session starts|FAILURES|ERRORS|short test summary info) =+"
-  + "|^(?:FAILED|PASSED|ERROR) [^ ]+::|[0-9]+ (?:passed|failed)(?:,| in )|^Ran [0-9]+ tests? in "
+  + "|^(?:FAILED|PASSED|ERROR) [^ ]+::|[0-9] (?:passed|failed)(?:,| in )|^Ran [0-9]+ tests? in "
   + "|^(?:Tests|Test Suites): +[0-9]|^(?:---|===) (?:FAIL|RUN|PASS)|^(?:ok|FAIL)[ \\t]+[^ \\t]+[ \\t]+[0-9.]+s"
   + "|^test result: (?:ok|FAILED)\\.|^[ \\t]*Compiling [^ ]+ v[0-9]|^error\\[E[0-9]{4}\\]|^make(?:\\[[0-9]+\\])?: "
   + "|^[^ \\t:]+:[0-9]+:[0-9]+: (?:fatal )?(?:error|warning):|error TS[0-9]+:|^\\[(?:INFO|ERROR)\\] (?:BUILD|Tests run:)"

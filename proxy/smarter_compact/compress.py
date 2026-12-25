@@ -36,7 +36,7 @@ LOG_MATCH_MAX_CHARS = 8000
 # ("\n"-split), so the plugin's JavaScript port reads the same lines.
 LOG_SIGNATURE_RE = re.compile(
     r"^=+ (?:test session starts|FAILURES|ERRORS|short test summary info) =+"
-    r"|^(?:FAILED|PASSED|ERROR) [^ ]+::|[0-9]+ (?:passed|failed)(?:,| in )|^Ran [0-9]+ tests? in "
+    r"|^(?:FAILED|PASSED|ERROR) [^ ]+::|[0-9] (?:passed|failed)(?:,| in )|^Ran [0-9]+ tests? in "
     r"|^(?:Tests|Test Suites): +[0-9]|^(?:---|===) (?:FAIL|RUN|PASS)|^(?:ok|FAIL)[ \t]+[^ \t]+[ \t]+[0-9.]+s"
     r"|^test result: (?:ok|FAILED)\.|^[ \t]*Compiling [^ ]+ v[0-9]|^error\[E[0-9]{4}\]|^make(?:\[[0-9]+\])?: "
     r"|^[^ \t:]+:[0-9]+:[0-9]+: (?:fatal )?(?:error|warning):|error TS[0-9]+:|^\[(?:INFO|ERROR)\] (?:BUILD|Tests run:)"
