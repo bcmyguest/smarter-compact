@@ -674,7 +674,7 @@ function printed(text, flagged) {
   const lines = summaryLines(text);
   // The newest lines, those that name a failure first.
   const kept = [...lines.keys()].sort((a, b) => lines[a][1] - lines[b][1] || a - b).slice(-SUMMARY_MAX_LINES).sort((a, b) => a - b);
-  const quoted = kept.map((j) => `"${cut(inert(lines[j][0]), SUMMARY_MAX_CHARS, "…")}"`).join(", ") || "no summary";
+  const quoted = kept.map((j) => `"${cut(inert(lines[j][0]), SUMMARY_MAX_CHARS, "…")}"`).join(", ") || "no summary line this list recognizes";
   const count = kept.length < lines.length ? ` (${kept.length} of ${lines.length} summary lines)` : "";
   const code = EXIT_RE.exec(text);
   return `printed ${quoted}${count}${code ? `; exit ${code[1]}` : flagged ? "; ended in an error" : ""}`;

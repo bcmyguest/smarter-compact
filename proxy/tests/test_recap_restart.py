@@ -196,8 +196,8 @@ TEST_LINES = [
     ("A=1 pytest -q a.py 2>/dev/null | grep -v x | head", "1 failed in 1s", '`A=1 pytest -q a.py | grep -v x | head`: printed "1 failed in 1s"'),
     ("npm test; pytest -q", "5 passed in 1s", '`npm test; pytest -q`: printed "5 passed in 1s"'),
     ("npm test && npm run lint", "5 passed in 1s", '`npm test && …`: printed "5 passed in 1s"'),
-    ("false && npm test || echo no", "no", "`… && npm test || …`: printed no summary"),
-    ("npm test\n./deploy.sh | tail -1", "ok", "`npm test; …`: printed no summary"),
+    ("false && npm test || echo no", "no", "`… && npm test || …`: printed no summary line this list recognizes"),
+    ("npm test\n./deploy.sh | tail -1", "ok", "`npm test; …`: printed no summary line this list recognizes"),
     ("for n in 1 2; do pytest t$n.py; done", "1 passed in 1s", '`…; do pytest t$n.py; …`: printed "1 passed in 1s"'),
     ('cd "$PKG" && pytest -q', "5 passed in 1s", '`pytest -q` (directory unknown): printed "5 passed in 1s"'),
     ("(cd a && pytest -q) 2>&1 | tail -1", "5 passed in 1s", '`pytest -q | tail -1` (directory unknown): printed "5 passed in 1s"'),
@@ -213,12 +213,12 @@ TEST_LINES = [
 # (output, error flag, how the test line for `npm test` ends).
 ENDS = [
     ("Exit code 1\n5 passed in 1s", True, 'printed "5 passed in 1s"; exit 1'),
-    ("Exit code: 101\nWall time: 1.2 seconds\nOutput:\nx", False, "printed no summary; exit 101"),
+    ("Exit code: 101\nWall time: 1.2 seconds\nOutput:\nx", False, "printed no summary line this list recognizes; exit 101"),
     ("Chunk ID: a1\nWall time: 1.2 seconds\nProcess exited with code 2\nOutput:\n5 passed in 1s", False, 'printed "5 passed in 1s"; exit 2'),
-    ("Wall time: 1.2 seconds\nProcess exited with code -1\nOutput:\n", False, "printed no summary; exit -1"),
+    ("Wall time: 1.2 seconds\nProcess exited with code -1\nOutput:\n", False, "printed no summary line this list recognizes; exit -1"),
     ("Exit code: 0\nWall time: 1.2 seconds\nOutput:\n5 passed in 1s", False, 'printed "5 passed in 1s"'),
-    ("Killed", True, "printed no summary; ended in an error"),
-    ("the server said Exit code 1\nExit code 1", False, "printed no summary"),
+    ("Killed", True, "printed no summary line this list recognizes; ended in an error"),
+    ("the server said Exit code 1\nExit code 1", False, "printed no summary line this list recognizes"),
 ]
 # Results of calls that did not run, or were stopped: Claude Code 2.1.229 to 2.1.353, Codex 0.173.0, OpenCode 2.2.5.
 REFUSED = [
@@ -750,7 +750,7 @@ class RecapRestartTests(Base):
                           bash("cat > n.md <<'E'\nrun pytest c.py\nE"), ("Edit", {"file_path": "/w/no.py"}, "no match", True)])
         self.assertEqual(text.count("npm test"), 1)
         self.assertIn('- `npm test`: printed "2 passed in 1s"; files may have been edited since', text)
-        self.assertIn("- `pytest b.py`: printed no summary; files may have been edited since", text)
+        self.assertIn("- `pytest b.py`: printed no summary line this list recognizes; files may have been edited since", text)
         self.assertNotIn("c.py", text)
         self.assertNotIn("/w/no.py", text)  # the edit failed
         self.assertEqual(listed([bash("ls", "x")])[0], "")

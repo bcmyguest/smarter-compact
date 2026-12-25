@@ -454,7 +454,7 @@ def _printed(text, flagged):
     lines = summary_lines(text)
     # The newest lines, those that name a failure first.
     kept = sorted(sorted(range(len(lines)), key=lambda j: (lines[j][1], j))[-SUMMARY_MAX_LINES:])
-    quoted = ", ".join(f'"{_cut(_inert(lines[j][0]), SUMMARY_MAX_CHARS, "…")}"' for j in kept) or "no summary"
+    quoted = ", ".join(f'"{_cut(_inert(lines[j][0]), SUMMARY_MAX_CHARS, "…")}"' for j in kept) or "no summary line this list recognizes"
     count = f" ({len(kept)} of {len(lines)} summary lines)" if len(kept) < len(lines) else ""
     code = _EXIT_RE.match(text)
     return f"printed {quoted}{count}" + (f"; exit {code[1]}" if code else "; ended in an error" if flagged else "")
