@@ -1,0 +1,6 @@
+run	arm	task	tickets	fixed	fixes_before	passed_before	possible_before	fixes_after	passed_after	possible_after	fixes_unsure	passed_unsure	possible_unsure	share_after	trimmed	looks	again	again_after	cost
+s11-guide-off	guide-off	s11	38	37	4	36	36	33	294	297	0	0	0	0.99	True	4	3	2	0.434
+s12-guide-off	guide-off	s12	37	28	5	45	45	22	195	198	1	8	9	0.985	True	2	1	0	0.209
+s13-guide-off	guide-off	s13	38	37	5	50	50	32	302	320	0	0	0	0.944	True	2	1	0	0.35
+s13-guide-whole	guide-whole	s13	38	35	5	50	50	29	288	290	1	9	10	0.993	True	2	1	0	0.364
+s14-guide-off	guide-off	s14	37	36	3	30	30	33	326	330	0	0	0	0.988	True	2	1	0	0.317

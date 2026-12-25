@@ -64,6 +64,8 @@ Tickets fixed is a total and the largest prompt a maximum; the rest are means of
 
 Note size, trim depth and restarting from the notes were tested afterwards; the default stayed as it was. Plan and outcome: [PLAN-sizes.md](PLAN-sizes.md). The table above is the first build of the re-reading fix. The release candidate, `keep50` in [results.tsv](results.tsv), fixed 136 of 148 on the same seeds at $0.28 a session and 132 of 150 on seeds 6–9 at $0.22. `plot.py` draws the chart in the docs from those rows.
 
+**Project guides (seeds 11–14):** [PLAN-guides.md](PLAN-guides.md) asked whether a trim should keep CONTRIBUTING.md in view. It ended with no room to show a benefit; rows are in `results-guides.tsv`.
+
 ## Run it
 
 ```bash
