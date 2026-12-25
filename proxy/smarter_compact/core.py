@@ -30,6 +30,7 @@ from .adapters import (
     _plain_text,
     adapter_for,
     strip_reminders,
+    typed_text,
 )
 from .compress import (
     DEDUP_MIN_CHARS,
@@ -130,9 +131,12 @@ RESTART_GLOSS = {
     "remaining_plan": ("what you were in the middle of and the exact next action first; then each open item with what you "
                        "already know about it (the symptom, the suspected place)"),
 }
-# Texts clients send in the user role that no user wrote: hook feedback, interrupts, command output, environment.
-_CLIENT_TEXT_RE = re.compile(r"Stop hook feedback:|\[Request interrupted by user|"
-                             r"<(?:task-notification|local-command-[a-z]+|user-prompt-submit-hook|environment_context)>")
+# Texts clients send in the user role that no user wrote (Claude Code 2.1.353's wording, Codex's environment_context).
+_CLIENT_TEXT_RE = re.compile(
+    r"(?:Stop|TeammateIdle|TaskCreated|TaskCompleted) hook feedback:|\[Request interrupted(?: by user|:)|"
+    r"\[SYSTEM NOTIFICATION - NOT USER INPUT\]|\[MESSAGE FROM NON-USER SOURCE|\[SCHEDULED TASK - AUTOMATED FIRING|"
+    r"(?:The coordinator|Another Claude session) sent a message while you were working:|"
+    r"<(?:task-notification|local-command-[a-z]+|bash-(?:stdout|stderr|exit-code)|user-prompt-submit-hook|environment_context)>")
 # CONTEXT_RECAP_RESTART: what a note must hold when it replaces the turns, and when to write it.
 RECAP_DETAIL = ("For anything unfinished, give the file path, the line number and the exact lines that matter; for each "
                 "finished item, one short line. Never paste long output.")
@@ -502,14 +506,14 @@ def restart_said(adapter, items, sid, names=None, shown=()):
     """The restart note's list of the user's messages in items, but for the ones at the `shown` indices (ledger.said)."""
     names, texts = names or _LEGACY_NAMES, []
     for j, x in enumerate(items):
-        if j in shown or not _user_spoke(adapter, [x]):
+        if j in shown or not _user_spoke(adapter, [x], typed_text):
             continue
         content, own = x.get("content"), []
         for b in content if isinstance(content, list) else [content]:
             text = b.get("text") if isinstance(b, dict) else b
             if isinstance(b, dict) and b.get("type") == "tool_result":
                 continue
-            text = strip_reminders(text) if isinstance(text, str) else f"[{b.get('type', 'part')}]" if isinstance(b, dict) else ""
+            text = typed_text(text) if isinstance(text, str) else f"[{b.get('type', 'part')}]" if isinstance(b, dict) else ""
             if text and not _CLIENT_TEXT_RE.match(text):
                 own.append(text)
         if own:
@@ -799,8 +803,8 @@ def _stall_state(thread):
     return {k: v for k, v in (thread or {}).items() if k in STALL_KEYS}
 
 
-def _user_spoke(adapter, items):
-    """Whether items hold a real user turn: user content other than tool results and system reminders."""
+def _user_spoke(adapter, items, own=strip_reminders):
+    """Whether items hold a real user turn: user content other than tool results and system reminders (own strips them)."""
     for x in items:
         if not adapter.is_first_user(x):
             continue
@@ -809,7 +813,7 @@ def _user_spoke(adapter, items):
             text = b.get("text") if isinstance(b, dict) else b
             if isinstance(b, dict) and b.get("type") == "tool_result":
                 continue
-            if not isinstance(text, str) or strip_reminders(text):
+            if not isinstance(text, str) or own(text):
                 return True
     return False
 
@@ -1114,7 +1118,7 @@ def restart_keep(adapter, items, first, at, tail):
         after = j
         if j < at and finished:
             break
-        if _user_spoke(adapter, [items[j]]):
+        if _user_spoke(adapter, [items[j]], typed_text):
             start = restart_tail(adapter, items[:j + 1]) if adapter.result_ids(items[j]) else j
             if j >= at:
                 tail = start

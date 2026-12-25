@@ -123,7 +123,10 @@ const SCRATCHPAD_TOOL = "smart_compact_scratchpad";
 export const SCRATCHPAD_LABEL = "Your scratchpad, kept across trims (possibly stale; update it if the goal, plan or a key fact changed):";
 const SCRATCHPAD_TOOL_RE = /(?:^|[^a-z0-9])smart_compact_scratchpad$/;
 /** Texts clients send in the user role that no user wrote; proxy _CLIENT_TEXT_RE. */
-const CLIENT_TEXT_RE = /^(?:Stop hook feedback:|\[Request interrupted by user|<(?:task-notification|local-command-[a-z]+|user-prompt-submit-hook|environment_context)>)/;
+const CLIENT_TEXT_RE = new RegExp("^(?:(?:Stop|TeammateIdle|TaskCreated|TaskCompleted) hook feedback:|\\[Request interrupted(?: by user|:)"
+  + "|\\[SYSTEM NOTIFICATION - NOT USER INPUT\\]|\\[MESSAGE FROM NON-USER SOURCE|\\[SCHEDULED TASK - AUTOMATED FIRING"
+  + "|(?:The coordinator|Another Claude session) sent a message while you were working:"
+  + "|<(?:task-notification|local-command-[a-z]+|bash-(?:stdout|stderr|exit-code)|user-prompt-submit-hook|environment_context)>)");
 /** What a note must hold when it replaces the turns, and when to write it; proxy RECAP_DETAIL, RECAP_SAME_STEP. */
 const RECAP_DETAIL = "For anything unfinished, give the file path, the line number and the exact lines that matter; for each "
   + "finished item, one short line. Never paste long output.";
@@ -269,6 +272,10 @@ const MAX_CHARS_PER_TOKEN = 8.0;
 const MAX_USAGE_THREADS = 32;
 const BLOB_REF_RE = /smart_compact_get\(id="([0-9a-f]{16})"\)/;
 const REMINDER_RE = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
+/** Reminders with Claude Code's id attribute too, and its wrapper around a mid-turn user message; proxy adapters.py. */
+const TAGGED_RE = /<system-reminder((?: id="[0-9a-f]+")?)>\n?([\s\S]*?)\n?<\/system-reminder\1>/g;
+const MID_TURN_HEAD = "The user sent a new message while you were working:\n";
+const MID_TURN_TAIL = "\n\nThis is how Claude Code surfaces messages the user sends mid-turn ";
 const locks = new Map();
 
 /** Settings from the same environment variables as the proxy (proxy/smarter_compact/settings.py). */
@@ -580,6 +587,16 @@ export const wrapNote = (text) => (text ? `<system-reminder>\n${text}\n</system-
 
 export function stripReminders(text) {
   return text.replace(REMINDER_RE, "").trim();
+}
+
+/** text without system reminders, but for the messages a user sent mid-turn, which lose only their wrapper; proxy typed_text. */
+function typedText(text) {
+  const sent = (body) => {
+    const end = body.lastIndexOf(MID_TURN_TAIL);
+    return body.slice(MID_TURN_HEAD.length, end >= MID_TURN_HEAD.length ? end : undefined);
+  };
+  const own = text.replace(TAGGED_RE, (_, id, body) => (body.startsWith(MID_TURN_HEAD) ? sent(body) : "")).trim();
+  return own.startsWith(MID_TURN_HEAD) ? sent(own) : own;
 }
 
 // OpenCode 2 message rules (the proxy's adapter interface).
@@ -1214,9 +1231,9 @@ function resultTexts(message) {
   return out;
 }
 
-/** Whether items hold a real user turn: user content other than tool results and system reminders. Proxy _user_spoke. */
-const userSpoke = (items) => items.some((m) => m?.role === "user" && parts(m).some((p) => p?.type !== "tool-result"
-  && (typeof p?.text !== "string" || stripReminders(p.text))));
+/** Whether items hold a real user turn: user content other than tool results and system reminders (own strips them). Proxy _user_spoke. */
+const userSpoke = (items, own = stripReminders) => items.some((m) => m?.role === "user" && parts(m).some((p) => p?.type !== "tool-result"
+  && (typeof p?.text !== "string" || own(p.text))));
 
 /** The item count at the thread's last trim; null after a rewind, a client compaction or a new user turn. Proxy _since_trim. */
 function sinceTrim(items, thread) {
@@ -1658,9 +1675,9 @@ export function restartPointers(items, sid, names = LEGACY_RECALL_NAMES) {
 
 /** The restart note's list of the user's messages in items, but for the ones at the `shown` indices; proxy restart_said. */
 export function restartSaid(items, sid, names = LEGACY_RECALL_NAMES, shown = new Set()) {
-  const texts = items.filter((m, j) => !shown.has(j) && userSpoke([m])).map((m) => parts(m)
+  const texts = items.filter((m, j) => !shown.has(j) && userSpoke([m], typedText)).map((m) => parts(m)
     .filter((p) => p?.type !== "tool-result")
-    .map((p) => (typeof p?.text === "string" ? stripReminders(p.text) : `[${p?.type ?? "part"}]`))
+    .map((p) => (typeof p?.text === "string" ? typedText(p.text) : `[${p?.type ?? "part"}]`))
     .filter((text) => text && !CLIENT_TEXT_RE.test(text)).join("\n")).filter(Boolean);
   return said(texts, `${names.search}(session_id="${sid}", query="<words from the line>", role="user")`);
 }
@@ -1740,7 +1757,7 @@ export function restartKeep(items, first, at, tail) {
     finished ||= isReply(items[j]) && items[after]?.role !== "assistant";
     after = j;
     if (j < at && finished) break;
-    if (!userSpoke([items[j]])) continue;
+    if (!userSpoke([items[j]], typedText)) continue;
     const start = resultIds(items[j]).size ? restartTail(items.slice(0, j + 1)) : j;
     if (j >= at) tail = start;
     else for (let k = start; k <= j; k++) kept.add(k);

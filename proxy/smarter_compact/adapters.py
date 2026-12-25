@@ -17,6 +17,11 @@ from .compress import (
 )
 
 _REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
+# The same with the id attribute Claude Code may add, on both tags.
+_TAGGED_RE = re.compile(r'<system-reminder((?: id="[0-9a-f]+")?)>\n?(.*?)\n?</system-reminder\1>', re.DOTALL)
+# How Claude Code (2.1.229 to 2.1.353) wraps a message the user sends while the agent works, inside a reminder or bare.
+MID_TURN_HEAD = "The user sent a new message while you were working:\n"
+MID_TURN_TAIL = "\n\nThis is how Claude Code surfaces messages the user sends mid-turn "
 _RESULT_TYPES = ("function_call_output", "custom_tool_call_output", "local_shell_call_output")
 _CALL_TYPES = ("function_call", "custom_tool_call", "local_shell_call")
 # LiteLLM's ChatGPT-subscription pass-through (PR #41522): Codex posts Responses bodies here, and the pre-call hook
@@ -199,6 +204,16 @@ def _litellm_thinking(encrypted):
 
 def strip_reminders(text):
     return _REMINDER_RE.sub("", text).strip()
+
+
+def typed_text(text):
+    """text without system reminders, but for the messages a user sent mid-turn, which lose only their wrapper."""
+    def sent(body):
+        own, tail, rest = body[len(MID_TURN_HEAD):].rpartition(MID_TURN_TAIL)
+        return own if tail else rest
+
+    text = _TAGGED_RE.sub(lambda m: sent(m[2]) if m[2].startswith(MID_TURN_HEAD) else "", text).strip()
+    return sent(text) if text.startswith(MID_TURN_HEAD) else text
 
 
 def wrap_note(text):
