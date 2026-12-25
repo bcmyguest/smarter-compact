@@ -33,5 +33,9 @@ command of those sessions they appear only as a folder to skip in a `diff`.
 Code's summary carried the rules and named its own transcript file, which the agent searched for the deploy log. The job is likely too
 easy for the first rule. It stays as it is: making it harder until an arm fails would be choosing the result. The cost and tickets rule still applies.
 
+`lean` restarted twice, kept 0.933 and fixed 30 of 33 tickets (`native` and `current`: 32). It lost two answers: the restart note held a
+shortened copy of the deploy log, and the agent took the copy for the log and did not search. *Change 2, before any scored session:* the note now
+says at the cut how much it left out. The job is unchanged; seed 9 is not scored.
+
 **Exclusions.** Only sessions ended by a login, network or rate-limit error; rerun once. **Budget.** About $6; stop at $12.
 A null result is published.
