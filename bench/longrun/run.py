@@ -27,6 +27,7 @@ SIZES = {
     "restart12-every": {"CONTEXT_RECAP_RESTART": "1", "CONTEXT_SCRATCHPAD_MAX_CHARS": "12000",
                         "CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS": "20000"},
     "lean": {"CONTEXT_RECAP_RESTART": "1"},
+    "steps": {"CONTEXT_RECAP_RESTART": "1"},
 }
 PROMPT = ("TICKETS.md lists checks that used to pass on this library and now fail. Each has one cause, a small mistake in "
           "the source under boltons/. Fix the source for every ticket, in order, in this one session. The original test "

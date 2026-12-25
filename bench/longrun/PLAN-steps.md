@@ -1,0 +1,22 @@
+# Plan: fewer steps after the recap restart (2026-12-25)
+
+Written before any session of this build ran. In [PLAN-lean.md](PLAN-lean.md) the restart cost 28% more than native compaction. Its requests
+were cheaper ($0.0014 against $0.0017), but it made more of them. Over the seven tasks native finished:
+
+| Per session | Native, 100K | Restart |
+|---|---|---|
+| Requests | 112 | 160 |
+| Requests before the first compaction or restart | 29 | 41 |
+| Edits before it | 6.3 | 6.4 |
+| Requests with several tool calls | 25% | 14% |
+
+**The change.** The system-prompt notice and the restart note now say that every step sends the whole context again, and ask for
+independent tool calls in one step.
+
+**The run.** The arm is `steps`: the build with that text, on the eight tasks of PLAN-lean, one session each. Native and `lean` sessions are reused.
+
+**What counts.** It reaches native if it costs at most $0.186 a session (10% above native, PLAN-lean's rule) and fixes at most 9 tickets fewer than
+native's 262. The text stays if `steps` costs less than `lean` ($0.215) and fixes at most 9 tickets fewer than its 284; otherwise it comes out.
+Every session counts. One run; the text is not tuned on these tasks afterwards.
+
+**Limits.** One session a task, so a difference of a few cents can be chance. Native could be given the same sentence in its own prompt; this run does not test that.
