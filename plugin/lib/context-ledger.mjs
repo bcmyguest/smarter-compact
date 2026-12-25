@@ -59,9 +59,10 @@ export const LEDGER_HEAD = "[smarter-compact ledger, from your tool calls: curre
 export const POINTERS_MAX_CHARS = 2000;
 const POINTERS_MAX_RANGES = 6;
 const POINTER_MAX_CHARS = 160;
-/** The restart note's list of what the user said: its size, and the least a message is cut to (ledger.SAID_MAX_CHARS). */
+/** The restart note's list of what the user said: its size, the least a message is cut to, and the longest one placed whole first (ledger.SAID_MAX_CHARS). */
 export const SAID_MAX_CHARS = 2000;
 const SAID_MIN_CHARS = 60;
+const SAID_SHORT_CHARS = 300;
 const SAID_HEAD = "What the user said earlier, word for word (still applies unless they changed it):";
 const READ_TOOLS = new Set(["read", "read_file", "view"]);
 const LEDGER_WRITE_TOOLS = new Set(["edit", "write", "multiedit", "notebookedit", "write_file", "create_file"]);
@@ -834,32 +835,47 @@ function recorded(steps) {
   return { written, reads, runs: [...runs.values()] };
 }
 
-/** The restart note's list of the user's messages, oldest first, at most SAID_MAX_CHARS, the middle left out over that; "" for none (ledger.said). */
+/** The length to cut messages of these sizes to so that they fit in left, the longest first; null when all fit. */
+function saidLimit(sizes, left) {
+  for (const [k, size] of [...sizes].sort((a, b) => a - b).entries()) {
+    const share = Math.floor(left / (sizes.length - k));
+    if (size > share) return Math.max(share, SAID_MIN_CHARS);
+    left -= size;
+  }
+  return null;
+}
+
+/** The restart note's list of the user's messages, oldest first, at most SAID_MAX_CHARS, short ones placed first over that; "" for none (ledger.said). */
 export function said(texts, search, dropped = 0) {
   const lines = texts.map(inert);
   if (!lines.length && !dropped) return "";
   const mark = "([…] marks a cut.";
   const find = `Full text: ${search})`;
-  const gap = (hidden) => `(Messages left out here: ${hidden}. ${find}`;
+  const gap = (hidden) => `(Messages left out: ${hidden}. ${find}`;
+  const sizes = lines.map(cpLen);
   let room = SAID_MAX_CHARS - cpLen(SAID_HEAD) - 1 - cpLen(gap(lines.length + dropped)) - 1 - cpLen(mark) - 1;
-  let left = room - 3 * lines.length;
-  let limit = null;
-  for (const [k, size] of lines.map(cpLen).sort((a, b) => a - b).entries()) {
-    const share = Math.floor(left / (lines.length - k));
-    if (size > share) { limit = Math.max(share, SAID_MIN_CHARS); break; }
-    left -= size;
+  if (saidLimit(sizes, room - 3 * lines.length) === null) {
+    return [SAID_HEAD, ...lines.map((line) => `- ${line}`), ...(dropped ? [gap(dropped)] : [])].join("\n");
   }
-  if (limit === null) return [SAID_HEAD, ...lines.map((line) => `- ${line}`), ...(dropped ? [gap(dropped)] : [])].join("\n");
-  const shown = lines.map((line) => `- ${cut(line, limit, " […] ")}`);
-  const [old, recent] = [[], []];
-  for (let k = 0; k < shown.length; k++) {
-    const line = k % 2 ? shown[old.length] : shown.at(-1 - recent.length);
-    if (cpLen(line) + 1 > room) break;
-    (k % 2 ? old : recent).push(line);
-    room -= cpLen(line) + 1;
+  const short = [...lines.keys()].filter((j) => sizes[j] <= SAID_SHORT_CHARS);
+  const long = [...lines.keys()].filter((j) => sizes[j] > SAID_SHORT_CHARS);
+  const placed = new Map();
+  for (const group of [short, long]) {
+    const limit = group === short ? SAID_SHORT_CHARS : saidLimit(group.map((j) => sizes[j]), room - 3 * group.length);
+    for (let k = 0; k < group.length; k++) {
+      const j = group.at(k % 2 ? k >> 1 : -1 - (k >> 1));
+      const line = `- ${cut(lines[j], limit, " […] ")}`;
+      if (cpLen(line) + 1 > room) break;
+      placed.set(j, line);
+      room -= cpLen(line) + 1;
+    }
   }
-  const hidden = shown.length - old.length - recent.length + dropped;
-  return [SAID_HEAD, ...old, ...(hidden ? [gap(hidden)] : []), ...recent.reverse(), hidden ? `${mark})` : `${mark} ${find}`].join("\n");
+  const out = lines.map((_, j) => placed.get(j)).filter(Boolean);
+  const hidden = lines.length - placed.size + dropped;
+  // One count, where the first message is missing.
+  const at = lines.findIndex((_, j) => !placed.has(j));
+  if (hidden) out.splice(at < 0 ? out.length : at, 0, gap(hidden));
+  return [SAID_HEAD, ...out, hidden ? `${mark})` : `${mark} ${find}`].join("\n");
 }
 
 /** The restart note's pointer list for steps (walk's), at most POINTERS_MAX_CHARS; "" when it lists nothing (ledger.pointers). */

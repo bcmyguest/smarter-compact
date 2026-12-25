@@ -245,6 +245,23 @@ test("the restart note lists what the user said, across a second restart", withH
   }
 }));
 
+test("a short rule between pastes is listed at every restart", withHome(async (home) => {
+  const at = { CONTEXT_TRIM_AT_TOKENS: "3000" };
+  const rule = "Never edit config.py.";
+  let msgs = [textMsg("user", "THE TASK"), textMsg("assistant", "ok")];
+  for (let k = 1; k <= 100; k++) msgs.push(textMsg("user", k === 40 ? rule : `log ${k} ${"z".repeat(2000)}`), textMsg("assistant", "ok"));
+  for (const n of [1, 2]) {
+    msgs = ask(msgs, n);
+    await run(home, msgs, at);
+    writePad(home, `${PAD}round ${n}\n`);
+    msgs = [...msgs, textMsg("assistant", "done"), textMsg("user", `go on ${n}`)];
+    const view = await run(home, msgs, at);
+    assert.equal(events(home, "recap_restart").length, n);
+    assert.ok(view[0].content[0].text.includes(`\n- ${rule}\n`), view[0].content[0].text);
+    msgs = [...msgs, textMsg("assistant", "c".repeat(14000))];
+  }
+}));
+
 test("a user message that opens a reminder tag stays in the restart view", withHome(async (home) => {
   const sent = textMsg("user", "<system-reminder> tags leak into the note; fix it");
   const msgs = [...history(4), sent, textMsg("user", "<system-reminder>todo list</system-reminder>")];

@@ -26,9 +26,11 @@ LEDGER_HEAD = ("[smarter-compact ledger, from your tool calls: current = unchang
 POINTERS_MAX_CHARS = 2000
 POINTERS_MAX_RANGES = 6
 POINTER_MAX_CHARS = 160
-# The restart note's list of what the user said: its size, and the least a message is cut to.
+# The restart note's list of what the user said: its size, the least a message is cut to, and the longest one placed
+# whole before the longer ones, since instructions are short and pastes long.
 SAID_MAX_CHARS = 2000
 SAID_MIN_CHARS = 60
+SAID_SHORT_CHARS = 300
 SAID_HEAD = "What the user said earlier, word for word (still applies unless they changed it):"
 READ_TOOLS = ("read", "read_file", "view")
 LEDGER_WRITE_TOOLS = WRITE_TOOLS + ("write_file", "create_file")
@@ -618,36 +620,46 @@ def _recorded(steps):
     return {"written": written, "reads": reads, "runs": runs}
 
 
+def _said_limit(sizes, left):
+    """The length to cut messages of these sizes to so that they fit in left, the longest first; None when all fit."""
+    for k, size in enumerate(sorted(sizes)):
+        share = left // (len(sizes) - k)
+        if size > share:
+            return max(share, SAID_MIN_CHARS)
+        left -= size
+    return None
+
+
 def said(texts, search, dropped=0):
     """The restart note's list of the user's messages, oldest first, at most SAID_MAX_CHARS; "" for none. Over that, the
-    longest are cut first, then the middle ones left out: the newest corrections and the oldest rules stay. dropped: messages
-    with text that may not be the user's, counted as left out."""
+    short ones are placed first, whole, then the longer ones, cut; in each group the middle ones are left out first.
+    dropped: messages with text that may not be the user's, counted as left out."""
     lines = [_inert(t) for t in texts]
     if not lines and not dropped:
         return ""
     mark, find = "([…] marks a cut.", f"Full text: {search})"
-    gap = f"(Messages left out here: {{}}. {find}"
+    gap = f"(Messages left out: {{}}. {find}"
     room = SAID_MAX_CHARS - len(SAID_HEAD) - 1 - len(gap.format(len(lines) + dropped)) - 1 - len(mark) - 1
-    left, limit = room - 3 * len(lines), None
-    for k, size in enumerate(sorted(len(line) for line in lines)):
-        share = left // (len(lines) - k)
-        if size > share:
-            limit = max(share, SAID_MIN_CHARS)
-            break
-        left -= size
-    if limit is None:
+    if _said_limit([len(line) for line in lines], room - 3 * len(lines)) is None:
         return "\n".join([SAID_HEAD, *(f"- {line}" for line in lines), *([gap.format(dropped)] if dropped else [])])
-    lines = [f"- {_cut(line, limit, ' […] ')}" for line in lines]
-    old, new = [], []
-    for k in range(len(lines)):
-        line = lines[len(old)] if k % 2 else lines[-1 - len(new)]
-        if len(line) + 1 > room:
-            break
-        (old if k % 2 else new).append(line)
-        room -= len(line) + 1
-    hidden = len(lines) - len(old) - len(new) + dropped
-    middle, foot = ([gap.format(hidden)], f"{mark})") if hidden else ([], f"{mark} {find}")
-    return "\n".join([SAID_HEAD, *old, *middle, *new[::-1], foot])
+    short = [j for j, line in enumerate(lines) if len(line) <= SAID_SHORT_CHARS]
+    long = [j for j, line in enumerate(lines) if len(line) > SAID_SHORT_CHARS]
+    placed = {}
+    for group in (short, long):
+        limit = SAID_SHORT_CHARS if group is short else _said_limit([len(lines[j]) for j in group], room - 3 * len(group))
+        for k in range(len(group)):
+            j = group[k // 2] if k % 2 else group[-1 - k // 2]
+            line = f"- {_cut(lines[j], limit, ' […] ')}"
+            if len(line) + 1 > room:
+                break
+            placed[j] = line
+            room -= len(line) + 1
+    out, hidden = [placed[j] for j in sorted(placed)], len(lines) - len(placed) + dropped
+    if hidden:
+        # One count, where the first message is missing.
+        at = next((j for j in range(len(lines)) if j not in placed), len(lines))
+        out.insert(at, gap.format(hidden))
+    return "\n".join([SAID_HEAD, *out, f"{mark})" if hidden else f"{mark} {find}"])
 
 
 def pointers(steps, search):
