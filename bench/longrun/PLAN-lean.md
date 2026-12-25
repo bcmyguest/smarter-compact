@@ -22,4 +22,5 @@ early on seed 7 (10 of 37 fixed), which flatters any other arm by up to 27 ticke
 ## Result (2026-12-25)
 
 **Failed on cost.** 284 of 298 tickets fixed (native 262) at $0.215 a session (native $0.169, +28%). Without seed 7: 248 of 261 against
-252, at $0.219 against $0.186. One session (seed 5) broke 2 tests that passed before. The restart stays off by default.
+252, at $0.219 against $0.186. One session (seed 5) broke 2 tests that passed before. By this rule the restart would
+stay off by default. The project owner turned it on after seeing the results, because it beat the old trim (268 fixed at $0.25).

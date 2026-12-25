@@ -1,6 +1,6 @@
 """Run one long session inside the sandbox. grade.py scores it later, outside: the answers never enter the sandbox.
 
-usage: run.py <arm> <task dir> <run dir> <port>     arms: plain, native, a name in SIZES, or a directory under /sandbox/sc
+usage: run.py <arm> <task dir> <run dir> <port>     arms: plain, native, native250, a name in SIZES, or a directory under /sandbox/sc
 
 The Claude token is read from /sandbox/token. Every arm gets the same hook output after each tool call."""
 
@@ -16,7 +16,8 @@ from pathlib import Path
 MODEL = "claude-haiku-5-5"
 TIMEOUT = 75 * 60
 HOOK_CHARS = 1500
-NATIVE_WINDOW = "128000"  # Claude Code compacts about 33K tokens below this window, near the proxy arms' 95K
+# Claude Code compacts about 33K tokens below its window: near the proxy arms' 95K, and the 250K window of PLAN-250k.md.
+NATIVE_WINDOWS = {"native": "128000", "native250": "250000"}
 # PLAN-sizes.md: every arm runs the build in /sandbox/sc/$BUILD (notes); both the proxy and the MCP server get these settings.
 SIZES = {
     "keep50": {},
@@ -69,8 +70,8 @@ def main():
            "--disallowedTools", "Task,Agent,WebFetch,WebSearch", "--strict-mcp-config"]
     tools = "Read,Edit,Write,Bash,Grep,Glob"
     proxy = None
-    if arm == "native":
-        env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = NATIVE_WINDOW
+    if arm in NATIVE_WINDOWS:
+        env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = NATIVE_WINDOWS[arm]
     elif arm != "plain":
         sizes = SIZES.get(arm, {})
         code, key, state = Path("/sandbox/sc") / (os.environ.get("BUILD", "notes") if arm in SIZES else arm), "sk-bench-local", run / "state"

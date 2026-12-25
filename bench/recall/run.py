@@ -1,6 +1,6 @@
 """Stream one ContextBench task to Claude Code inside the sandbox, one user message per operation. grade.py scores it outside.
 
-usage: run.py <arm> <task dir> <run dir> <port>     arms: native, or a directory under /sandbox/sc, "+restart" turns the restart on"""
+usage: run.py <arm> <task dir> <run dir> <port>     arms: native, native250, or a directory under /sandbox/sc, "+restart" turns the restart on"""
 
 import json
 import os
@@ -16,7 +16,7 @@ from pathlib import Path
 MODEL = "claude-haiku-5-5"
 TIMEOUT = 100 * 60
 MAX_REMINDERS = 5
-NATIVE_WINDOW = "128000"
+NATIVE_WINDOWS = {"native": "128000", "native250": "250000"}
 READY = re.compile(r"^\W*READY_FOR_NEXT_OP\W*$", re.M)
 REMINDER = "End your reply with READY_FOR_NEXT_OP on a line of its own to receive the next operation."
 STRICT = """
@@ -99,8 +99,8 @@ def session(arm, task, run, port, flags, allowed, feed):
     cmd = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model", MODEL,
            "--strict-mcp-config", *flags]
     proxy = None
-    if arm == "native":
-        env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = NATIVE_WINDOW
+    if arm in NATIVE_WINDOWS:
+        env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = NATIVE_WINDOWS[arm]
     else:
         name, _, restart = arm.partition("+")
         extra = {"CONTEXT_RECAP_RESTART": "1"} if restart else {}
