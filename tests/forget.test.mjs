@@ -106,6 +106,22 @@ test("forget cleans the saved trim state, cut and one-line copies included", () 
   assert.equal(fs.existsSync(state("s1")), false);
 });
 
+test("forget cleans every archived copy of a session's scratchpad", () => {
+  const { ctx } = root();
+  seed(ctx, "s.1");
+  const pad = (name) => path.join(ctx, "scratchpad", name);
+  const has = (name) => fs.readFileSync(pad(name), "utf8").includes(SECRET);
+  const copies = ["s.1.1.md", "s.1.12.md"];
+  const others = ["sx1.1.md", "s.1.notes.md", "gone.3.md"];
+  for (const name of [...copies, ...others]) fs.writeFileSync(pad(name), `key: ${SECRET}`);
+  assert.equal(forgetText(ctx, SECRET, { sessionIds: ["s.1"] }).scratchpads, 3);
+  assert.deepEqual([...copies, ...others].filter(has), others);
+  // Without a session, a copy whose database and trim state are gone is cleaned too.
+  assert.equal(forgetText(ctx, SECRET).scratchpads, 3);
+  assert.deepEqual(others.filter(has), []);
+  closeSessions();
+});
+
 test("forget gives a call to the store's own tools no lines", () => {
   const { ctx } = root();
   const file = path.join(ctx, "sessions", "s1.db");

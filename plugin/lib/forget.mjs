@@ -1,7 +1,7 @@
 /**
  * Forget a string (a pasted key, a password, anything the user wants gone) from the context store: every occurrence
- * in a session's rows, their line index, both full-text indexes and vectors, the session's scratchpad and saved trim
- * state, and every blob file is replaced with FORGOTTEN. Whole-session deletion stays the TTL's job (docs/context-store.md, "Retention").
+ * in a session's rows, their line index, both full-text indexes and vectors, the session's scratchpad, its archived copies
+ * and saved trim state, and every blob file is replaced with FORGOTTEN. Whole-session deletion stays the TTL's job (docs/context-store.md, "Retention").
  *
  * A redacted row keeps its seq and chained fingerprint, and its original dedup content key goes to the `forgotten`
  * table: a request that still carries the original text (it may still be in the agent's live context) then matches
@@ -193,5 +193,11 @@ export function forgetText(root, text, { sessionIds = null, at } = {}) {
     if (redactFile(pad, text)) scratchpads++;
     if (redactState(path.join(dir, `${sid}${STATE_SUFFIX}`), text, [before, readText(pad)])) notes++;
   }
+  const padDir = path.join(root, "scratchpad");
+  let pads = [];
+  try { pads = fs.readdirSync(padDir).filter((name) => name.endsWith(".md")); } catch { /* none */ }
+  // Each trim or restart leaves a copy, <sid>.<n>.md; without a session, copies of deleted sessions count too.
+  const copy = (name) => ids.some((sid) => name.startsWith(`${sid}.`) && /^\d+\.md$/.test(name.slice(sid.length + 1)));
+  for (const name of pads) if ((!sessionIds || copy(name)) && redactFile(path.join(padDir, name), text)) scratchpads++;
   return { sessions, blobs, scratchpads, notes };
 }
