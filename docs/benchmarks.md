@@ -159,4 +159,4 @@ Two setups also ran on four fresh tasks:
 - **Most of the saving is Haiku's price step** at 100K tokens. At the lower rate throughout, keeping everything costs $0.33 a session and v0.13.0 $0.58.
 - **Tried and not adopted:** trimming to 25K with longer notes saved 24% on the first four tasks, then cost 15% more on the fresh four. Restarting from the notes fixed 145 of 148 at $0.28, but failed the cost rule written beforehand and has not been checked on fresh tasks.
 
-One model, one repository, one session per setup and task. Plan, rows and limits: [bench/longrun](../bench/longrun/README.md).
+One model, one repository, one session per setup and task. "This version" was measured on three successive builds of this release (task 1, tasks 2–4, fresh tasks) with the same trim settings. Plan, rows and limits: [bench/longrun](../bench/longrun/README.md).
