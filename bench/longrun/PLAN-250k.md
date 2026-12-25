@@ -13,6 +13,10 @@ smart compaction compares when Claude Code uses a 250K window, so it compacts ne
 - **Recall:** the 12 sessions of [recall](../recall/PLAN.md), seeds 48 to 50, 288 questions, file and shell tools off.
 - The early-instruction test is not run: native already kept 0.98 there with the smaller window.
 
+250K is a middle setting, not the default. With nothing set, Claude Code compacts Haiku 5.5 [near 400K
+tokens](https://code.claude.com/docs/en/model-config.md#haiku-55-context-window-and-pricing), about 367K in use. The `plain` arm ran with nothing set
+and never reached that, so its four sessions already show the default.
+
 **What counts.** Bug fixing: smart compaction wins if `lean` fixes at most 9 tickets fewer than `native250` and costs at least 20% less a
 session (means over the eight tasks). Recall: it wins if `lean` answers at least 20 points more of the 288. Anything else is reported as
 it is. The result changes the published comparison, not the default.
