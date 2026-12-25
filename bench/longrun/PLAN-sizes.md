@@ -48,3 +48,17 @@ Correction, 25 Dec, 01:55: the refused sections were not long. Haiku put several
 `</facts><changes>` between them, in 10 of 13 writes of that session, and in 22 of 123 and 22 of 111 writes of the earlier
 runs. A second fix separates them. It changes notes in every arm, so the confirm step runs on one build that has it, for the
 chosen arm and for `keep50` alike.
+
+## Choice of note size (2026-12-25)
+
+Seeds 1, 2, 3 and 5, 148 tickets. Seed 1 ran on `f2b0d9c`, the rest on `97fcfa2`.
+
+| Setting | Fixed | Cost |
+| --- | --- | --- |
+| `keep50` | 136 | $1.11 |
+| `keep25-notes6` | 141 | $0.90 |
+| `keep25-notes12` | 140 | $0.84 |
+
+No arm fixes 3 fewer than `keep50`. `keep25-notes12` is the cheapest; `keep25-notes6` costs 7% more, outside the 5% tie rule.
+The confirm step runs `keep25-notes12` and `keep50` on seeds 6-9, both on build `9242dbf`. The restart arm still has seeds to
+finish; its cost limit for joining is $0.925 over the four seeds.
