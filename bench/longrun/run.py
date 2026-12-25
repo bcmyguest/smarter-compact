@@ -1,6 +1,6 @@
 """Run one long session inside the sandbox. grade.py scores it later, outside: the answers never enter the sandbox.
 
-usage: run.py <arm> <task dir> <run dir> <port>     arms: plain, native, or a directory name under /sandbox/sc
+usage: run.py <arm> <task dir> <run dir> <port>     arms: plain, native, a name in SIZES, or a directory under /sandbox/sc
 
 The Claude token is read from /sandbox/token. Every arm gets the same hook output after each tool call."""
 
@@ -17,6 +17,15 @@ MODEL = "claude-haiku-5-5"
 TIMEOUT = 75 * 60
 HOOK_CHARS = 1500
 NATIVE_WINDOW = "128000"  # Claude Code compacts about 33K tokens below this window, near the proxy arms' 95K
+# PLAN-sizes.md: every arm runs the build in /sandbox/sc/notes; both the proxy and the MCP server get these settings.
+SIZES = {
+    "keep50": {},
+    "keep25-notes6": {"CONTEXT_TRIM_TO_TOKENS": "25000", "CONTEXT_SCRATCHPAD_MAX_CHARS": "6000"},
+    "keep25-notes12": {"CONTEXT_TRIM_TO_TOKENS": "25000", "CONTEXT_SCRATCHPAD_MAX_CHARS": "12000"},
+    "restart12": {"CONTEXT_RECAP_RESTART": "1", "CONTEXT_SCRATCHPAD_MAX_CHARS": "12000"},
+    "restart12-every": {"CONTEXT_RECAP_RESTART": "1", "CONTEXT_SCRATCHPAD_MAX_CHARS": "12000",
+                        "CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS": "20000"},
+}
 PROMPT = ("TICKETS.md lists checks that used to pass on this library and now fail. Each has one cause, a small mistake in "
           "the source under boltons/. Fix the source for every ticket, in order, in this one session. The original test "
           "suite is not here; run a ticket's check yourself. Do not stop until every ticket is done, then say so.")
@@ -62,17 +71,18 @@ def main():
     if arm == "native":
         env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = NATIVE_WINDOW
     elif arm != "plain":
-        code, key, state = Path("/sandbox/sc") / arm, "sk-bench-local", run / "state"
+        sizes = SIZES.get(arm, {})
+        code, key, state = Path("/sandbox/sc") / ("notes" if arm in SIZES else arm), "sk-bench-local", run / "state"
         penv = {k: v for k, v in env.items() if k != "CLAUDE_CODE_OAUTH_TOKEN"}
         penv.update(LITELLM_MASTER_KEY=key, SMARTER_COMPACT_STATE_DIR=str(state), CONTEXT_DEBUG_SHAPES="1",
-                    LITELLM_LOCAL_MODEL_COST_MAP="True")
+                    LITELLM_LOCAL_MODEL_COST_MAP="True", **sizes)
         proxy = subprocess.Popen(["litellm", "--config", str(code / "proxy/config.yaml"), "--port", str(port), "--host", "127.0.0.1"],
                                  env=penv, stdout=open(run / "proxy.log", "w"), stderr=subprocess.STDOUT)
         wait_port(port, proxy)
         env.update(ANTHROPIC_BASE_URL=f"http://127.0.0.1:{port}", ANTHROPIC_CUSTOM_HEADERS=f"x-litellm-api-key: Bearer {key}")
         (run / "mcp.json").write_text(json.dumps({"mcpServers": {"smarter-compact": {
             "type": "stdio", "command": "node", "args": [str(code / "plugin/lib/mcp/server.mjs")],
-            "env": {"SMARTER_COMPACT_STATE_DIR": str(state)}}}}))
+            "env": {"SMARTER_COMPACT_STATE_DIR": str(state), **sizes}}}}))
         cmd += ["--mcp-config", str(run / "mcp.json")]
         tools += ",mcp__smarter-compact"
     cmd += ["--allowedTools", tools]
