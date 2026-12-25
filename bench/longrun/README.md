@@ -26,6 +26,7 @@ Written before these runs. In the first 12 runs this branch missed one kind of t
 
 - **Arms:** `stop` (this branch plus the stalled-session warning) and `doubts` (the same plus the section). Nothing else differs.
 - **Runs:** seeds 6, 7, 8 and 9, never used before; one run per arm and seed, same model, limits and grading.
+- **Added before any of these runs was graded:** `native` on the same four seeds, as a reference. The decision below compares `doubts` with `stop` only.
 - **Main measure:** tickets fixed over the four seeds. Also reported: `again`, cost, and whether the pad's section was used.
 - **Decision:** claim better quality only if `doubts` fixes at least 4 more tickets in total and is lower on no seed by more than 1. If it fixes 2 or more fewer in total, drop it. Anything between is no measured difference.
 - A run that dies on a login, rate-limit or network error is repeated and named here.

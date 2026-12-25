@@ -136,7 +136,8 @@ Claude Haiku 5.5 fixed 37 planted bugs per session across eight modules: four se
 | Setup | Tickets fixed | Source lines shown again (mean) | Cost (mean) |
 |---|---|---|---|
 | No compaction (Claude Code alone) | 146 of 148 | 310 | $1.43 |
+| Native compaction under 100K | 142 of 148 | 1,143 | $0.20 |
 | v0.13.0 | 141 of 148 | 2,038 | $1.99 |
 | With the re-reading fix | 140 of 148 | 1,255 | $0.27 |
 
-The fix cut re-reading on 3 of 4 seeds; one seed got worse. Keeping the whole session re-read least and fixed the most tickets; Claude Code never reached its own compaction point, so this table does not test native compaction. Most of the saving comes from staying under Haiku's 100K-token price step: with every request at the lower rate the means are $0.33, $0.58 and $0.27. Plan, rows and limits: [bench/longrun](../bench/longrun/README.md).
+The fix cut re-reading on 3 of 4 seeds; one seed got worse. Keeping the whole session re-read least and fixed the most tickets; Claude Code never reached its own compaction point in that row. With its compaction set to fire near 96K tokens it matched this branch on tickets and cost less; four runs cannot separate the two. Most of the saving comes from staying under Haiku's 100K-token price step: with every request at the lower rate the means are $0.33, $0.58 and $0.27. Plan, rows and limits: [bench/longrun](../bench/longrun/README.md).
