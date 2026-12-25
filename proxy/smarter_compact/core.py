@@ -139,6 +139,7 @@ _CLIENT_TEXT_RE = re.compile(
     r"\[SYSTEM NOTIFICATION - NOT USER INPUT\]|\[MESSAGE FROM NON-USER SOURCE|\[SCHEDULED TASK - AUTOMATED FIRING|"
     r"(?:The coordinator|Another Claude session) sent a message while you were working:|"
     r"(?:A message arrived from [^\n]*:\n)?<channel source=|"
+    r"(?:A peer session|The [^\n]+ plugin) sent a message while you were working:|"
     r"<(?:task-notification|local-command-[a-z]+|bash-(?:stdout|stderr|exit-code)|user-prompt-submit-hook|environment_context)>")
 # CONTEXT_RECAP_RESTART: what a note must hold when it replaces the turns, and when to write it.
 RECAP_DETAIL = ("For anything unfinished, give the file path, the line number and the exact lines that matter; for each "
