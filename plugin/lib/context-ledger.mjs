@@ -94,6 +94,15 @@ const CD_RE = /(?:^|[ \t({])(?:cd|pushd|popd)(?=[ \t)]|$)/;
 const GREP_FLAGS_RE = /^-[EFGHPhinosvwx]*(?:[ABCm][0-9]+|[ABCem])?$/;
 const QUIET_RE = /(?:(?<![0-9])2>[ \t]*(?:&1|\/dev\/null)|\))$/;
 const UNKNOWN_DIR = " (directory unknown)";
+/** Starts the result of a call that did not run, or was stopped (ledger._REFUSED_RE). */
+const REFUSED_RE = new RegExp("^(?:<tool_use_error>|The user doesn't want to (?:proceed with this tool use|take this action right now)"
+  + "|Permission for this (?:tool use|action|command) (?:was|has been) |Permission to use \\S+ (?:with command |has been denied|denied )"
+  + "|Claude requested permissions to |This command (?:requires approval|could not be fully checked)|This (?:code|\\S+ call) was NOT run"
+  + "|(?:Permission rule|Hook|Classifier|Tool|Current permission mode) [^\\n]*(?:requires approval for this|blocked this action)"
+  + "|(?:A )?PreToolUse(?::\\S+)? hook |\\[Tool call (?:skipped|not completed|did not complete|interrupted)|\\[Request interrupted by user"
+  + "|(?:exec command|patch) rejected|exec_command failed|aborted (?:by user|before dispatch)|Wall time: [0-9.]+ seconds\\naborted by user"
+  + "|Permission denied: )");
+const EXIT_LINE_RE = /(^|\n)Exit code [1-9][0-9]*(?=\r?\n|$)/g;
 const SHELL_META = "|;&><`$\n";
 // evict.py read_only.
 const READ_ONLY_COMMANDS = new Set(["cat", "head", "tail", "less", "more", "wc", "ls", "find", "tree", "stat", "file",
@@ -634,11 +643,11 @@ function cut(text, limit, mark) {
   return size <= limit ? text : `${cpSlice(text, 0, half)}${mark}${cpSlice(text, size - limit + half + mark.length)}`;
 }
 
-/** A test run's result in words; its output is never quoted (ledger._verdict). */
-function verdict(text, isError) {
-  const [, failed, passed] = runOutcome(text) ?? [];
-  if (failed || passed) return failed ? "failed" : "passed";
-  return isError ? "failed" : "result unclear";
+/** A test run's result in words; its output is never quoted; alone: the command ran nothing else (ledger._verdict). */
+function verdict(text, isError, alone) {
+  const [, failed, passed] = runOutcome(alone ? text : text.replace(EXIT_LINE_RE, "$1")) ?? [];
+  if (failed || (passed && (alone || !isError))) return failed ? "failed" : "passed";
+  return isError && alone ? "failed" : "result unclear";
 }
 
 const PIPES = new Set(["|", "|&"]);
@@ -791,6 +800,20 @@ function testRuns(parts) {
   return [runs, loop];
 }
 
+/** The paths a failed command wrote for certain: before its only test run, whose summary is in text (ledger._proven_writes). */
+function provenWrites(parts, text) {
+  const tests = [...parts.keys()].filter((k) => testRuns([parts[k]])[0].length);
+  if (tests.length !== 1 || !runOutcome(text) || parts.slice(1, tests[0] + 1).some(([op]) => op !== "&&")) return new Set();
+  const out = new Set();
+  for (const [, command] of parts.slice(0, tests[0])) {
+    const [w, targets] = argv(command) ?? [[], []];
+    const paths = [...targets, ...argvWrites(w)];
+    if (!paths.length && w[0] !== "cd") return new Set();
+    for (const path of paths) out.add(normPath(path));
+  }
+  return out;
+}
+
 /** What the restart note lists, each latest last; only the note uses it, so CONTEXT_LEDGER's block stays (ledger._recorded). */
 function recorded(steps) {
   const written = new Map();
@@ -798,19 +821,18 @@ function recorded(steps) {
   const runs = new Map();
   for (const [, , name, args, raw, isError] of steps) {
     const text = raw || "";
+    if (REFUSED_RE.test(text)) continue;
     const found = effects(name, args);
     const isShell = typeof name === "string" && SHELL_TOOLS.has(name.toLowerCase()) && args && typeof args === "object" && !Array.isArray(args);
     const shell = shellText((isShell ? shellCommand(args) : null) || "");
     const parts = simpleCommands(shell);
     const folder = cdDir(parts);
-    // A failed edit wrote nothing; a failed chain or redirection may have.
-    if (!isError || parts.length > 1 || shell.includes(">")) {
-      for (const [, target] of found.filter((e) => e[0] === "edit")) {
-        const path = inDir(target, folder) || target + UNKNOWN_DIR;
-        const n = (written.get(path) ?? 0) + 1;
-        written.delete(path);
-        written.set(path, n);
-      }
+    const ran = isError ? provenWrites(parts, text) : null;
+    for (const [, target] of found.filter((e) => e[0] === "edit" && (!ran || ran.has(e[1])))) {
+      const path = inDir(target, folder) || target + UNKNOWN_DIR;
+      const n = (written.get(path) ?? 0) + 1;
+      written.delete(path);
+      written.set(path, n);
     }
     let seen = found.filter((e) => e[0] === "read").map(([, path, lo, hi, kind]) => [path,
       rangeLabel(...(READ_TOOLS.has(kind) ? shownRange(text, lo, hi) : [lo, hi]), kind), false]);
@@ -828,7 +850,7 @@ function recorded(steps) {
       const command = [...new Set(commands)].join("; ");
       const key = JSON.stringify([folder, command]);
       runs.delete(key);
-      runs.set(key, { folder, command, shared: several !== 1 ? `, one result for ${several} runs` : "", verdict: verdict(text, isError),
+      runs.set(key, { folder, command, shared: several !== 1 ? `, one result for ${several} runs` : "", verdict: verdict(text, isError, parts.length === 1),
         at: sumOf(written.values()) });
     }
   }

@@ -74,6 +74,16 @@ _CD_RE = re.compile(r"(?:^|[ \t({])(?:cd|pushd|popd)(?=[ \t)]|$)")
 _GREP_FLAGS_RE = re.compile(r"^-[EFGHPhinosvwx]*(?:[ABCm][0-9]+|[ABCem])?$")
 _QUIET_RE = re.compile(r"(?:(?<![0-9])2>[ \t]*(?:&1|/dev/null)|\))$")
 _UNKNOWN_DIR = " (directory unknown)"
+# Starts the result of a call that did not run, or was stopped (Claude Code 2.1.229 to 2.1.353, Codex 0.173.0, OpenCode 2.2.5).
+_REFUSED_RE = re.compile(
+    r"<tool_use_error>|The user doesn't want to (?:proceed with this tool use|take this action right now)"
+    r"|Permission for this (?:tool use|action|command) (?:was|has been) |Permission to use \S+ (?:with command |has been denied|denied )"
+    r"|Claude requested permissions to |This command (?:requires approval|could not be fully checked)|This (?:code|\S+ call) was NOT run"
+    r"|(?:Permission rule|Hook|Classifier|Tool|Current permission mode) [^\n]*(?:requires approval for this|blocked this action)"
+    r"|(?:A )?PreToolUse(?::\S+)? hook |\[Tool call (?:skipped|not completed|did not complete|interrupted)|\[Request interrupted by user"
+    r"|(?:exec command|patch) rejected|exec_command failed|aborted (?:by user|before dispatch)|Wall time: [0-9.]+ seconds\naborted by user"
+    r"|Permission denied: ")
+_EXIT_LINE_RE = re.compile(r"(^|\n)Exit code [1-9][0-9]*(?=\r?\n|$)")
 
 
 def norm_path(path):
@@ -419,12 +429,13 @@ def _cut(text, limit, mark):
     return text if len(text) <= limit else f"{text[:half]}{mark}{text[len(text) - limit + half + len(mark):]}"
 
 
-def _verdict(text, is_error):
-    """A test run's result in words; its output is never quoted."""
-    run = run_outcome(text)
-    if run and (run[1] or run[2]):
+def _verdict(text, is_error, alone):
+    """A test run's result in words; its output is never quoted. alone: the command ran nothing else, so its error and
+    exit code are the run's own."""
+    run = run_outcome(text if alone else _EXIT_LINE_RE.sub(r"\1", text))
+    if run and (run[1] or run[2] and (alone or not is_error)):
         return "failed" if run[1] else "passed"
-    return "failed" if is_error else "result unclear"
+    return "failed" if is_error and alone else "result unclear"
 
 
 def _simple_commands(text):
@@ -589,21 +600,40 @@ def _test_runs(parts):
     return runs, loop
 
 
+def _proven_writes(parts, text):
+    """The paths a failed command (_simple_commands) wrote for certain: those written before its only test run, whose
+    summary is in text, when && joins everything up to that run and nothing before it prints."""
+    tests = [k for k, part in enumerate(parts) if _test_runs([part])[0]]
+    run, out = run_outcome(text), set()
+    if len(tests) != 1 or not run or any(op != "&&" for op, _, _ in parts[1:tests[0] + 1]):
+        return out
+    for _, command, _ in parts[:tests[0]]:
+        words, targets, _ = _argv(command) or ([], [], True)
+        paths = targets + _argv_writes(words)
+        if not paths and words[:1] != ["cd"]:
+            return set()
+        out.update(map(norm_path, paths))
+    return out
+
+
 def _recorded(steps):
     """What the restart note lists, from the steps walk takes, each latest last: {"written": {path: writes}, "reads":
     {path: {label: writes of path before it}}, "runs": {(folder or None, commands): (prefix, verdict, writes before it)}}. Only
     the note uses it, so its wider reading of shell commands leaves CONTEXT_LEDGER's block alone."""
     written, reads, runs = {}, {}, {}
     for _, _, name, args, text, is_error in steps:
-        text, found = text or "", effects(name, args)
+        text = text or ""
+        if _REFUSED_RE.match(text):
+            continue
+        found = effects(name, args)
         command = shell_command(args) if (name or "").lower() in SHELL_TOOLS and isinstance(args, dict) else None
         shell = _shell_text(command or "")
         parts = _simple_commands(shell)
         folder = _cd_dir(parts)
-        # A failed edit wrote nothing; a failed chain or redirection may have.
-        if not is_error or len(parts) > 1 or ">" in shell:
-            for path in (_in_dir(e[1], folder) or e[1] + _UNKNOWN_DIR for e in found if e[0] == "edit"):
-                written[path] = written.pop(path, 0) + 1
+        ran = _proven_writes(parts, text) if is_error else ()
+        for path in (e[1] for e in found if e[0] == "edit" and (not is_error or e[1] in ran)):
+            path = _in_dir(path, folder) or path + _UNKNOWN_DIR
+            written[path] = written.pop(path, 0) + 1
         seen = [(path, _range_label(*(_shown_range(text, lo, hi) if kind in READ_TOOLS else (lo, hi)), kind), False)
                 for _, path, lo, hi, kind in (e for e in found if e[0] == "read")] or _chained_reads(parts, folder)
         for path, label, late in () if is_error else seen:
@@ -615,7 +645,7 @@ def _recorded(steps):
             several = "several" if loop else len(commands)
             key = (folder, "; ".join(dict.fromkeys(commands)))
             runs.pop(key, None)
-            runs[key] = (f", one result for {several} runs" if several != 1 else "", _verdict(text, is_error),
+            runs[key] = (f", one result for {several} runs" if several != 1 else "", _verdict(text, is_error, len(parts) == 1),
                          sum(written.values()))
     return {"written": written, "reads": reads, "runs": runs}
 

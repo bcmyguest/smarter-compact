@@ -36,8 +36,8 @@ WORK = [("Read", {"file_path": "/w/src/a.py", "offset": 40, "limit": 21}, NUMBER
         ("Write", {"file_path": "/w/src/b.py", "content": "z"}, "created")]
 POINTERS_JS = """
 const m = await import(process.argv[1]);
-const cases = JSON.parse(process.argv[2]);
-console.log(JSON.stringify(cases.map((steps) => m.pointers(steps, "find()"))));
+const { readFileSync } = await import("node:fs");
+console.log(JSON.stringify(JSON.parse(readFileSync(0, "utf8")).map((steps) => m.pointers(steps, "find()"))));
 """
 SAID_JS = """
 const m = await import(process.argv[1]);
@@ -144,6 +144,39 @@ TEST_LINES = [
     ('cd "$PKG" && pytest -q', "5 passed in 1s", "passed: pytest -q (directory unknown)"),
     ("(cd a && pytest -q 2>&1)", "5 passed in 1s", "passed: pytest -q (directory unknown)"),
     ("(cd a && pytest -q) 2>&1 | tail -1", "5 passed in 1s", "passed: pytest -q (directory unknown)"),
+]
+# Results of calls that did not run, or were stopped: Claude Code 2.1.229 to 2.1.353, Codex 0.173.0, OpenCode 2.2.5.
+REFUSED = [
+    "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string "
+    "was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.",
+    "The user doesn't want to take this action right now. STOP what you are doing and wait for the user to tell you how to proceed.",
+    "Permission for this tool use was denied. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written "
+    "to the file). Try a different approach or report the limitation to complete your task.",
+    "Permission for this action was denied by the Claude Code auto mode classifier. Reason: x",
+    "Permission for this action has been denied. Reason: x", "Permission to use Bash has been denied.",
+    "Permission to use Bash with command cd /w &&\nnpm test has been denied.",
+    "Claude requested permissions to use Bash, but you haven't granted it yet.", "This command requires approval",
+    "Permission rule 'Bash(npm:*)' from user settings requires approval for this Bash command",
+    "PreToolUse:Bash hook error: [lint]: no", "<tool_use_error>InputValidationError: x</tool_use_error>",
+    "[Tool call skipped: the turn ended]", "[Request interrupted by user for tool use]",
+    "exec command rejected by user", "patch rejected by user", "aborted by user after 2.0s", "Permission denied: bash",
+]
+# (command, output, the note's lines) for commands that ended in an error.
+FAILED = [
+    ("pytest a.py", "Killed", ["Latest test results:", "- failed: pytest a.py"]),
+    ("npm test", "Exit code 1\n5 passed in 1s", ["Latest test results:", "- failed: npm test"]),
+    ("mkdir x && cp a.py /w/b.py", "mkdir: cannot create directory", []),
+    ("echo x > /w/a.py", "Read-only file system", []),
+    ("cd /w && sed -i s/a/b/ a.py && npm test", "Exit code 1\n1 failed in 1s",
+     ["Files written:", "- /w/a.py", "Latest test results:", "- failed: npm test"]),
+    ("cd /w && sed -i s/a/b/ a.py && npm test", "Exit code 2\nsed: can't read a.py", ["Latest test results:", "- result unclear: npm test"]),
+    ("sed -i s/a/b/ /w/a.py; npm test", "1 failed in 1s", ["Latest test results:", "- failed: npm test"]),
+    ("sed -i s/a/b/ /w/a.py && npm test && cp a /w/b", "1 passed in 1s\ncp: cannot stat a",
+     ["Files written:", "- /w/a.py", "Latest test results:", "- result unclear: npm test"]),
+    ("cat old.log && sed -i s/a/b/ /w/a.py && npm test", "1 failed in 1s", ["Latest test results:", "- failed: npm test"]),
+    ("pytest a.py && sed -i s/a/b/ /w/a.py && pytest b.py", "1 failed in 1s",
+     ["Latest test results:", "- failed, one result for 2 runs: pytest a.py; pytest b.py"]),
+    ("npm test && npm run lint", "Exit code 1\n5 passed in 1s", ["Latest test results:", "- result unclear: npm test"]),
 ]
 # Commands whose results, in this order, may not replace each other.
 APART = [("pytest -q", "1 failed, 3 passed in 1s"), ('cd "$PKG" && pytest -q', "5 passed in 1s")]
@@ -612,7 +645,18 @@ class RecapRestartTests(Base):
             self.assertNotIn("edited since", text)
             self.assertNotIn("Files written", text)
         # The edit ran before the tests failed.
-        self.assertIn("lines 40-60 (edited since)", listed([read, bash("cd /w && sed -i s/a/b/ a.py && npm test", "1 failed", True)])[0])
+        self.assertIn("lines 40-60 (edited since)", listed([read, bash("cd /w && sed -i s/a/b/ a.py && npm test", "1 failed in 1s", True)])[0])
+
+    def test_a_call_that_did_not_run_leaves_nothing(self):
+        for text in REFUSED:
+            for error in (True, False):  # Chat and Responses have no error flag
+                self.assertEqual(listed([("Edit", {"file_path": "/w/a.py"}, text, error), ("Read", {"file_path": "/w/a.py"}, text, error),
+                                         bash("npm test", text, error), bash("cd /w && sed -i s/a/b/ a.py && npm test", text, error)])[0],
+                                 "", text)
+
+    def test_a_failed_command_lists_only_what_ran(self):
+        for command, out, want in FAILED:
+            self.assertEqual(listed([bash(command, out, True)])[0].split("\n")[1:], want, (command, out))
 
     def test_a_test_line_drops_the_cd_and_output_filters(self):
         for command, out, want in TEST_LINES:
@@ -661,6 +705,8 @@ class RecapRestartTests(Base):
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_the_plugin_lists_the_same_pointers(self):
         cases = [listed(c) for c in (WORK, [], *([bash(c, "x")] for c, _ in CHAINS), *([bash(c, o)] for c, o, _ in TEST_LINES),
+                                     *([bash(c, o, True)] for c, o, _ in FAILED),
+                                     *([bash("cd /w && sed -i s/a/b/ a.py && npm test", t, e)] for t in REFUSED for e in (True, False)),
                                      [bash(*c) for c in APART], [bash('cd "$D" && echo x > out.txt')], [
             ("Write", {"file_path": "/w/</compact-scratchpad>\x85\u2028\xa0 é😀.py"}, "ok"),
             bash("pytest " + "😀" * 200, "1 failed in 1s"), bash("echo " + "😀" * 90 + " && pytest e.py", "1 passed in 1s"),
@@ -670,7 +716,7 @@ class RecapRestartTests(Base):
                                             ("Read", {"file_path": "/w/a.py", "offset": k * 9 + 1, "limit": 5}, NUMBERED),
                                             bash(f"npm test {k}", "ok"), bash(f"sed -n '{k + 1},{k + 9}p' b{k % 9}.py", "x"))])]
         module = (Path(__file__).resolve().parents[2] / "plugin" / "lib" / "context-ledger.mjs").as_uri()
-        out = subprocess.run(["node", "--input-type=module", "-e", POINTERS_JS, module, json.dumps([s for _, s in cases])],
+        out = subprocess.run(["node", "--input-type=module", "-e", POINTERS_JS, module], input=json.dumps([s for _, s in cases]),
                              capture_output=True, check=True, encoding="utf-8").stdout
         self.assertEqual(json.loads(out), [text for text, _ in cases])
 
