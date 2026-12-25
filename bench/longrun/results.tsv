@@ -41,3 +41,11 @@ s1-keep25-notes6	keep25-notes6	s1	0	10.9	36	37	2	234	197	3664	1742	5	94266	0.253
 s1-keep50	keep50	s1	0	7.9	35	37	0	158	118	2525	1253	5	93958	0.218	success
 s1-restart12	restart12 (never restarted)	s1	0	6.7	36	37	0	105	101	2525	1007	4	99422	0.192	success
 s1-restart12-every	restart12-every (never restarted)	s1	0	8.4	36	37	0	208	173	3301	1408	0	100008	0.233	success
+r2-s1-restart12	restart12	s1	0	10.9	36	37	0	210	169	5560	3533	1	99992	0.254	success
+r2-s1-restart12-every	restart12-every	s1	0	9.6	35	37	0	169	137	4563	2461	0	98938	0.221	success
+r2-s2-restart12	restart12	s2	0	14.5	37	37	0	294	252	3772	1779	0	99887	0.34	success
+r2-s2-restart12-every	restart12-every	s2	0	18.5	34	37	0	230	206	3746	2065	0	99301	0.286	success
+r2-s3-restart12	restart12	s3	0	12.7	36	37	0	237	237	3145	1049	2	99010	0.306	success
+r2-s3-restart12-every	restart12-every	s3	0	15.6	35	37	0	219	209	2896	1058	0	99304	0.257	success
+r2-s5-restart12	restart12	s5	0	9.6	36	37	0	169	163	3612	1876	1	99901	0.23	success
+r2-s5-restart12-every	restart12-every	s5	0	11.3	34	37	0	236	157	3755	1780	1	100467	0.268	success

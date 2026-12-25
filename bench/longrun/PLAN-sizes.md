@@ -62,3 +62,10 @@ Seeds 1, 2, 3 and 5, 148 tickets. Seed 1 ran on `f2b0d9c`, the rest on `97fcfa2`
 No arm fixes 3 fewer than `keep50`. `keep25-notes12` is the cheapest; `keep25-notes6` costs 7% more, outside the 5% tie rule.
 The confirm step runs `keep25-notes12` and `keep50` on seeds 6-9, both on build `9242dbf`. The restart arm still has seeds to
 finish; its cost limit for joining is $0.925 over the four seeds.
+
+`restart12` (build `notes2`) over the same four seeds: 145 of 148 fixed, $1.13. It passes the quality rule and fails the cost
+rule ($0.925), so it does not join the confirm step and stays off by default. It fixed the most tickets of any arm that trims,
+at about the cost of `keep50`. That was not what this plan set out to test; checking it needs fresh seeds and its own rule.
+
+`restart12-every` (same build): 138 of 148 fixed, $1.03. It fails the cost rule too. It differs from `restart12` only by regular
+note reminders, yet fixed 7 fewer, so a gap of this size may be chance. That applies to the 145 of `restart12` as well.
