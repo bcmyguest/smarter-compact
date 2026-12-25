@@ -665,6 +665,11 @@ def _user_spoke(adapter, items):
     return False
 
 
+def _changes_state(name, args):
+    """Whether a call edits a file or runs a shell command that is not read-only; False for an unknown tool."""
+    return any(e[0] != "read" for e in ledger_mod.effects(name, args))
+
+
 def _since_trim(adapter, items, thread):
     """The item count at the thread's last trim; None after a rewind, a client compaction or a new user turn."""
     at = (thread or {}).get("stall_at")
@@ -675,21 +680,27 @@ def _since_trim(adapter, items, thread):
 
 def _next_stall(adapter, items, thread, counts):
     """The stall counter at a new trim: 0 when a result since the last trim is new, one more when all repeat earlier
-    ones and this trim counts (not forced, not cold), else unchanged."""
+    ones and this trim counts (not forced, not cold), else unchanged. New is an unseen text, or the first successful
+    run of a call that can change state."""
     at = _since_trim(adapter, items, thread)
     if at is None:
         return 0
-    ids, texts, added = set(), set(), False
+    ids, texts, calls, ran, added = set(), set(), {}, set(), False
     for j, x in enumerate(items):
-        shown = adapter.result_texts(x)
+        for cid, name, args in adapter.calls(x):
+            calls[cid] = (name, args, json.dumps([name, args], sort_keys=True))
+        shown, results = adapter.result_texts(x), adapter.tool_results(x)
         for rid in adapter.result_ids(x):
             text = shown.get(rid)
+            name, args, call = calls.get(rid, (None, {}, None))
             # A result that is not text only (an image) counts as new.
-            if j >= at and rid not in ids and (text is None or text not in texts):
+            if j >= at and rid not in ids and (text is None or text not in texts or (
+                    call not in ran and not _is_error(*results.get(rid, (False, text))) and _changes_state(name, args))):
                 return 0
             added = added or j >= at
             ids.add(rid)
             texts.add(text)
+            ran.add(call)
     return thread["stall"] + (1 if added and counts else 0)
 
 

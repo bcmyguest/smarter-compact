@@ -33,22 +33,35 @@ def user(fmt, text):
     return {"role": "user", "content": [{"type": "text", "text": text}] if fmt == "anthropic" else text}
 
 
-def reads(fmt, start, names):
-    """One tool exchange per name; its call ids number from start."""
+def exchanges(fmt, start, calls):
+    """One tool exchange per (tool, args, result text[, is_error]); its call ids number from start."""
     out = []
-    for i, name in enumerate(names, start):
-        cid, text = f"call_{i}", body(name)
+    for i, (tool, args, text, *error) in enumerate(calls, start):
+        cid = f"call_{i}"
         if fmt == "anthropic":
-            out += [{"role": "assistant", "content": [{"type": "tool_use", "id": cid, "name": "Read", "input": {"n": name}}]},
-                    {"role": "user", "content": [{"type": "tool_result", "tool_use_id": cid, "content": text}]}]
+            out += [{"role": "assistant", "content": [{"type": "tool_use", "id": cid, "name": tool, "input": args}]},
+                    {"role": "user", "content": [{"type": "tool_result", "tool_use_id": cid, "content": text,
+                                                  "is_error": bool(error)}]}]
         elif fmt == "chat":
             out += [{"role": "assistant", "content": None, "tool_calls": [
-                        {"id": cid, "type": "function", "function": {"name": "read", "arguments": json.dumps({"n": name})}}]},
+                        {"id": cid, "type": "function", "function": {"name": tool, "arguments": json.dumps(args)}}]},
                     {"role": "tool", "tool_call_id": cid, "content": text}]
         else:
-            out += [{"type": "function_call", "call_id": cid, "name": "read", "arguments": json.dumps({"n": name})},
+            out += [{"type": "function_call", "call_id": cid, "name": tool, "arguments": json.dumps(args)},
                     {"type": "function_call_output", "call_id": cid, "output": text}]
     return out
+
+
+def reads(fmt, start, names):
+    return exchanges(fmt, start, [("read", {"n": name}, body(name)) for name in names])
+
+
+def edit(path, text="ok", *error):
+    return ("Edit", {"file_path": path, "old_string": "a", "new_string": "b"}, text, *error)
+
+
+def bash(command, text=""):
+    return ("bash", {"command": command}, text)
 
 
 class Session:
@@ -63,6 +76,11 @@ class Session:
     def read(self, names=FILES):
         self.items += reads(self.fmt, self.calls, names)
         self.calls += len(names)
+        return self
+
+    def call(self, *calls):
+        self.items += exchanges(self.fmt, self.calls, calls)
+        self.calls += len(calls)
         return self
 
     def send(self, **settings):
@@ -138,6 +156,37 @@ class StallTests(Base):
         s.read()
         s.items[-1]["content"][0]["content"] = [{"type": "image", "source": {"type": "base64", "data": "AAAA"}}]
         self.assertNotIn(WARNING, s.send())
+
+    def after(self, first, then, fmt="anthropic"):
+        """Whether the third trim warns when the calls `then` follow two stalled trims and `first` opened the session."""
+        self.setUp()
+        s = Session(self, fmt).call(*first)
+        s.stalled(2)
+        return WARNING in s.call(*then).read().send()
+
+    def test_a_new_successful_edit_resets_in_every_format(self):
+        patch = "*** Begin Patch\n*** Update File: {}\n+x\n*** End Patch"
+        cases = {"edit": (edit("/r/a"), edit("/r/b")),
+                 "sed": (bash("sed -i s/a/b/ a.py"), bash("sed -i s/a/b/ b.py")),
+                 "patch": tuple(("apply_patch", {"input": patch.format(p)}, "Done!") for p in ("a", "b"))}
+        for fmt in ROUTES:
+            for name, (old, new) in cases.items():
+                with self.subTest(fmt, case=name):
+                    self.assertFalse(self.after([old], [new], fmt))
+                    self.assertTrue(self.after([old], [old], fmt))
+
+    def test_a_new_read_only_or_unknown_call_with_known_text_does_not_reset(self):
+        text = "one\ntwo"
+        for new in (bash("sed -n 1,2p f", text), bash("head -n 2 f | cat", text), ("Read", {"file_path": "f", "limit": 2}, text),
+                    ("mcp__x__update", {"id": 2}, text)):
+            with self.subTest(new):
+                self.assertTrue(self.after([bash("cat f", text)], [new]))
+
+    def test_a_failed_edit_with_a_known_error_does_not_reset(self):
+        self.assertTrue(self.after([edit("/r/a", "String not found", True)], [edit("/r/b", "String not found", True)]))
+        for fmt in ROUTES:  # Chat and Responses carry no error flag: the text tells
+            with self.subTest(fmt):
+                self.assertTrue(self.after([edit("/r/a", "Error: no match")], [edit("/r/b", "Error: no match")], fmt))
 
     def test_zero_turns_it_off(self):
         self.assertNotIn(WARNING, Session(self, stall_trims=0).stalled(5))

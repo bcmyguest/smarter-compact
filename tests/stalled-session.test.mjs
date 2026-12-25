@@ -14,11 +14,16 @@ const WARNING = "You are repeating yourself: the last";
 const FILES = ["a", "b", "c"];
 
 const user = (text) => ({ role: "user", content: [{ type: "text", text }] });
-const reads = (start, names) => names.flatMap((name, i) => [
-  { role: "assistant", content: [{ type: "tool-call", id: `t${start + i}`, name: "read", input: { path: name } }] },
-  { role: "tool", content: [{ type: "tool-result", id: `t${start + i}`, name: "read",
-    result: { type: "text", value: `file ${name}\n${`${name} line\n`.repeat(1000)}` } }] },
+/** One tool exchange per [tool, input, result text, result type]. */
+const exchanges = (start, calls) => calls.flatMap(([name, input, value, type = "text"], i) => [
+  { role: "assistant", content: [{ type: "tool-call", id: `t${start + i}`, name, input }] },
+  { role: "tool", content: [{ type: "tool-result", id: `t${start + i}`, name, result: { type, value } }] },
 ]);
+const reads = (start, names) => exchanges(start, names.map((name) => ["read", { path: name },
+  `file ${name}\n${`${name} line\n`.repeat(1000)}`]));
+const edit = (filePath, ...result) => ["edit", { filePath, oldString: "a", newString: "b" }, ...result];
+const bash = (command, text = "") => ["bash", { command }, text];
+const patch = (file) => ["apply_patch", { patchText: `*** Begin Patch\n*** Update File: ${file}\n+x\n*** End Patch` }, "Done!"];
 
 /** Runs fn with a client that resends its whole history; each read adds enough to force a trim. */
 async function withSession(fn, env = {}) {
@@ -29,6 +34,11 @@ async function withSession(fn, env = {}) {
     read(names = FILES) {
       s.items.push(...reads(s.calls, names));
       s.calls += names.length;
+      return s;
+    },
+    call(...calls) {
+      s.items.push(...exchanges(s.calls, calls));
+      s.calls += calls.length;
       return s;
     },
     async send(extra = {}) {
@@ -83,6 +93,29 @@ test("a result that is not text only counts as new", () => withSession(async (s)
   s.items.at(-1).content[0].result = { type: "content", value: [{ type: "file", data: "AAAA" }] };
   assert.ok(!(await s.send()).includes(WARNING));
 }));
+
+test("a new successful edit resets; the same edit, a new read, an unknown tool or a failed edit with known text does not", async () => {
+  const cases = [
+    [edit("/r/a", "ok"), edit("/r/b", "ok"), false],
+    [edit("/r/a", "ok"), edit("/r/a", "ok"), true],
+    [bash("sed -i s/a/b/ a.py"), bash("sed -i s/a/b/ b.py"), false],
+    [bash("sed -i s/a/b/ a.py"), bash("sed -i s/a/b/ a.py"), true],
+    [patch("a"), patch("b"), false],
+    [patch("a"), patch("a"), true],
+    [bash("cat f", "one\ntwo"), bash("sed -n 1,2p f", "one\ntwo"), true],
+    [bash("cat f", "one\ntwo"), bash("head -n 2 f | cat", "one\ntwo"), true],
+    [bash("cat f", "one\ntwo"), ["mcp__x__update", { id: 2 }, "one\ntwo"], true],
+    [edit("/r/a", "String not found", "error"), edit("/r/b", "String not found", "error"), true],
+    [edit("/r/a", "Error: no match"), edit("/r/b", "Error: no match"), true],
+  ];
+  for (const [first, then, warned] of cases) {
+    await withSession(async (s) => {
+      s.call(first);
+      await s.stalled(2);
+      assert.equal((await s.call(then).read().send()).includes(WARNING), warned, JSON.stringify(then));
+    });
+  }
+});
 
 test("0 turns the warning off", () => withSession(async (s) => {
   assert.ok(!(await s.stalled(5)).includes(WARNING));

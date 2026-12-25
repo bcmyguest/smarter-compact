@@ -1167,21 +1167,38 @@ function sinceTrim(items, thread) {
   return userSpoke(items.slice(at)) ? null : at;
 }
 
-/** The stall counter at a new trim: 0 on a new result, one more when all repeat and the trim counts. Proxy _next_stall. */
+/** Whether a call edits a file or runs a shell command that is not read-only; false for an unknown tool. Proxy _changes_state. */
+const changesState = (name, args) => effects(name, args).some((e) => e[0] !== "read");
+
+/**
+ * The stall counter at a new trim: 0 on a new result, one more when all repeat and the trim counts. New is an unseen
+ * text, or the first successful run of a call that can change state. Proxy _next_stall.
+ */
 function nextStall(items, thread, counts) {
   const at = sinceTrim(items, thread);
   if (at === null) return 0;
   const ids = new Set();
   const texts = new Set();
+  const calls = new Map();
+  const ran = new Set();
   let added = false;
   for (const [j, m] of items.entries()) {
+    for (const p of parts(m)) {
+      if (p?.type !== "tool-call") continue;
+      const args = isObject(p.input) ? p.input : {};
+      calls.set(p.id, [p.name, args, JSON.stringify(canonical([p.name, args]))]);
+    }
     const shown = resultTexts(m);
+    const failed = new Set(parts(m).filter((p) => p?.type === "tool-result" && p.result?.type === "error").map((p) => p.id));
     for (const id of resultIds(m)) {
+      const [name, args, call] = calls.get(id) ?? [];
       // A result that is not text only (an image) counts as new.
-      if (j >= at && !ids.has(id) && !(shown.has(id) && texts.has(shown.get(id)))) return 0;
+      if (j >= at && !ids.has(id) && (!(shown.has(id) && texts.has(shown.get(id)))
+        || (!ran.has(call) && !isErrorResult(failed.has(id), shown.get(id)) && changesState(name, args)))) return 0;
       added ||= j >= at;
       ids.add(id);
       if (shown.has(id)) texts.add(shown.get(id));
+      ran.add(call);
     }
   }
   return thread.stall + (added && counts ? 1 : 0);
