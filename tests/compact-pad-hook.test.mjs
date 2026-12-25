@@ -26,7 +26,7 @@ function runHook(msg, t, extraEnv = {}, raw = undefined) {
   return spawnSync(process.execPath, [HOOK], {
     input: raw === undefined ? JSON.stringify(msg) : raw,
     encoding: "utf8",
-    env: { ...process.env, HOME: t.home, SMARTER_COMPACT_STATE_DIR: t.state, ...extraEnv },
+    env: { ...process.env, HOME: t.home, USERPROFILE: t.home, SMARTER_COMPACT_STATE_DIR: t.state, ...extraEnv },
   });
 }
 
@@ -130,4 +130,17 @@ test("an unreadable store never fails the session", (t) => {
   });
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(JSON.parse(r.stdout), {});
+});
+
+test("a pad cap set in proxy.env reaches the hook", (t) => {
+  t.after(() => fs.rmSync(tmp.home, { recursive: true, force: true }));
+  const tmp = tmpHome();
+  const config = path.join(tmp.home, ".config", "smarter-compact");
+  fs.mkdirSync(config, { recursive: true });
+  fs.writeFileSync(path.join(config, "proxy.env"), "CONTEXT_SCRATCHPAD_MAX_CHARS=8000\n");
+  const pad = "x".repeat(7000);
+  writePad(tmp.state, "s1", pad);
+  const start = runHook({ hook_event_name: "SessionStart", source: "compact", session_id: "s1" }, tmp);
+  assert.ok(JSON.parse(start.stdout).hookSpecificOutput.additionalContext.includes(pad));
+  assert.ok(runHook({ hook_event_name: "PreCompact", session_id: "s1" }, tmp).stdout.includes(pad));
 });

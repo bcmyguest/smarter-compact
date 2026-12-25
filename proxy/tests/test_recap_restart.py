@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_context_proxy import SID, Base, anth_history, anth_request  # noqa: E402
 
-from smarter_compact.core import RESTART_LABEL, recap_instruction, recall_tool_names  # noqa: E402
+from smarter_compact.core import NOTICE_MARKER, RESTART_LABEL, recap_instruction, recall_tool_names  # noqa: E402
 
 INSTRUCTION_TAG = "<compact-recap-restart>"
 PAD = "## Objective\nfix the flaky test\n\n## Remaining plan\nrewrite the fixture\n"
@@ -84,7 +84,9 @@ class RecapRestartTests(Base):
 
     def test_below_the_threshold_sends_nothing(self):
         msgs = anth_history(2)
-        on = json.dumps(self.on(msgs, scratchpad_nudge_at=0.99), sort_keys=True)
+        on = self.on(msgs, scratchpad_nudge_at=0.99)
+        self.assertIn(NOTICE_MARKER, on["system"].pop()["text"])  # the notice is the only difference from off
+        on = json.dumps(on, sort_keys=True)
         self.assertNotIn(INSTRUCTION_TAG, on)
         self.ctx = Path(self.tmp.name) / "off"
         off = json.dumps(self.on(msgs, recap_restart=False, scratchpad_nudge_at=0.99), sort_keys=True)
@@ -111,14 +113,13 @@ class RecapRestartTests(Base):
         nxt = reply(msgs, 1)
         view = self.on(nxt)["messages"]
         dumped = json.dumps(view)
-        # The task with the pad note, the open call and its result: nothing else from the older turns.
-        self.assertEqual(len(view), 3)
+        # The task with the pad note, the user message sent with the request, the open call and its result.
+        self.assertEqual(len(view), 4)
         self.assertEqual(view[0]["content"][1:], msgs[0]["content"])
-        self.assertEqual(view[1], nxt[-2])
-        self.assertEqual(view[2], nxt[-1])
+        self.assertEqual(view[1:], nxt[-3:])
         self.assertIn(RESTART_LABEL, dumped)
         self.assertIn("fix the flaky test", dumped)
-        for gone in ("question 1", "question 2", "question 3", "next 0", "out 2"):
+        for gone in ("question 1", "question 2", "question 3", "out 2"):
             self.assertNotIn(gone, dumped)
         events = self.events("recap_restart")
         self.assertEqual(len(events), 1)
@@ -140,9 +141,9 @@ class RecapRestartTests(Base):
         self.pad(PAD)
         nxt = ask(msgs, 1)
         view = self.on(nxt)["messages"]
-        self.assertEqual(len(view), 2)
+        self.assertEqual(len(view), 3)
         self.assertEqual(view[0]["content"][1:], msgs[0]["content"])
-        self.assertEqual(view[1], nxt[-1])
+        self.assertEqual(view[1:], nxt[-2:])
         self.assertIn("fix the flaky test", json.dumps(view))
         self.assertEqual(tool_pairs(view), (set(), set()))
 

@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -47,6 +48,14 @@ MODEL_TRIM_TO_TOKENS = (
     ("llama", 75000),
 )
 DEFAULT_SCRATCHPAD_NUDGE_AT = 0.75
+# The pad's cap in characters and the range CONTEXT_SCRATCHPAD_MAX_CHARS accepts; same as plugin/lib/context-store.mjs.
+DEFAULT_SCRATCHPAD_MAX_CHARS = 2500
+SCRATCHPAD_MAX_CHARS_RANGE = (500, 50000)
+# While the recap instruction is out, a Claude prompt may pass trim_at by this percentage, never past the 200K window
+# less a 32K reply, and for Haiku not past its 100K billing tier. Other models' windows are unknown: no headroom.
+RECAP_HEADROOM_PERCENT = 15
+RECAP_CLAUDE_MAX_TOKENS = 168000
+RECAP_HAIKU_MAX_TOKENS = 100000
 # A cleared tool call's input strings over this many characters become placeholders (docs/clearing.md).
 DEFAULT_CLEAR_INPUTS_OVER_CHARS = 2000
 DEFAULT_COMPRESS_OVER_TOKENS = 4000
@@ -75,6 +84,10 @@ DEFAULT_COLD_TRIM_SECONDS = 3600
 DEFAULT_COLD_TRIM_MIN_GAIN_TOKENS = 5000
 # A trim freeing less than this waits for a bigger one: each trim rewrites the prompt cache and the pointer note.
 DEFAULT_TRIM_MIN_GAIN_TOKENS = 15000
+# Newest client system messages (hook output, reminders) a trim keeps, in estimated tokens; older ones leave with the turns.
+DEFAULT_SYSTEM_KEEP_TOKENS = 8000
+# Trims in a row without one new tool result before the trim note warns the agent (arXiv 2612.29384 stops at three).
+DEFAULT_STALL_TRIMS = 3
 
 
 def _int(env, name, default):
@@ -111,6 +124,14 @@ def _fraction(env, name, default):
 def _positive_int(env, name, default):
     value = _int(env, name, default)
     return value if value > 0 else default
+
+
+def _scratchpad_max_chars(env):
+    """CONTEXT_SCRATCHPAD_MAX_CHARS when it is plain digits within SCRATCHPAD_MAX_CHARS_RANGE, else the default."""
+    raw = str(env.get("CONTEXT_SCRATCHPAD_MAX_CHARS", "")).strip()
+    value = int(raw) if re.fullmatch(r"[0-9]{1,9}", raw) else 0
+    low, high = SCRATCHPAD_MAX_CHARS_RANGE
+    return value if low <= value <= high else DEFAULT_SCRATCHPAD_MAX_CHARS
 
 
 def _flag(env, name, default="1"):
@@ -166,6 +187,8 @@ class Settings:
     log_reduce_over_chars: int = 6000
     # The K newest error tool results stay whole through trim clearing and masking; 0 is off (CONTEXT_KEEP_ERRORS).
     keep_errors: int = 3
+    # A cleared test run keeps its outcome, and the newest unresolved failed one stays whole; 0 is off (CONTEXT_TEST_OUTCOMES).
+    test_outcomes: bool = True
     trim_at_tokens: int = DEFAULT_TRIM_AT_TOKENS
     # MODEL_TRIM_AT_TOKENS picks the threshold, trim_at_tokens being the fallback (CONTEXT_TRIM_AT_TOKENS unset).
     trim_at_by_model: bool = False
@@ -187,6 +210,14 @@ class Settings:
     strip_old_reasoning: bool = True
     # A trim that would free fewer estimated tokens than this is skipped; 0 is off (CONTEXT_TRIM_MIN_GAIN_TOKENS).
     trim_min_gain_tokens: int = DEFAULT_TRIM_MIN_GAIN_TOKENS
+    # A trim keeps more (or fewer) results than clear_keep_results whole: every one that fits the target (CONTEXT_CLEAR_FILL).
+    clear_fill: bool = True
+    # Mid-conversation system messages a trim keeps, newest first; 0 keeps every one (CONTEXT_SYSTEM_KEEP_TOKENS).
+    system_keep_tokens: int = DEFAULT_SYSTEM_KEEP_TOKENS
+    # The trim note warns after this many trims in a row without a new tool result; 0 is off (CONTEXT_STALL_TRIMS).
+    stall_trims: int = DEFAULT_STALL_TRIMS
+    # The proxy refuses the session's requests after this many, until a new user message; 0 is never (CONTEXT_STALL_STOP).
+    stall_stop: int = 0
     # After an idle gap longer than the prompt cache lives, trim to the target below the threshold (CONTEXT_COLD_TRIM=1);
     # the lifetime comes from the request's cache_control, else cold_trim_seconds (CONTEXT_COLD_TRIM_SECONDS).
     cold_trim: bool = False
@@ -207,8 +238,8 @@ class Settings:
     eviction: bool = False
     eviction_batch: int = DEFAULT_EVICTION_BATCH
     eviction_keep: int = DEFAULT_EVICTION_KEEP
-    # Recap restart replaces the threshold trim's kept turns: at the threshold the agent is told to write the whole
-    # six-section pad, and the next request after that write restarts to system prompt + task + pad + newest turn
+    # Recap restart replaces the threshold trim: at the threshold the agent is told to write the whole six-section
+    # pad, and the next request after that write restarts to system prompt + task + pad + newest turn
     # (CONTEXT_RECAP_RESTART=1; needs scratchpad on; docs/context-management.md#recap-restart).
     recap_restart: bool = False
     # Each new trim appends a mechanical progress note (edited files, build/test runs) (CONTEXT_PROGRESS_NOTE=0 turns it off).
@@ -217,6 +248,11 @@ class Settings:
     scratchpad: bool = True
     # The nudge fires once the prompt passes this fraction of trim_at, 0 < x < 1 (CONTEXT_SCRATCHPAD_NUDGE_AT).
     scratchpad_nudge_at: float = DEFAULT_SCRATCHPAD_NUDGE_AT
+    # Over 0: instead, one nudge per this many new estimated tokens since the last pad write or nudge
+    # (CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS).
+    scratchpad_nudge_every_tokens: int = 0
+    # The pad's cap in characters; the MCP server reads the same variable (CONTEXT_SCRATCHPAD_MAX_CHARS).
+    scratchpad_max_chars: int = DEFAULT_SCRATCHPAD_MAX_CHARS
     compress_over_tokens: int = DEFAULT_COMPRESS_OVER_TOKENS
     # Characters per token for the trim estimate until the session reports usage (CONTEXT_CHARS_PER_TOKEN).
     chars_per_token: float = DEFAULT_CHARS_PER_TOKEN
@@ -261,6 +297,7 @@ class Settings:
                                                 DEFAULT_STRIP_REASONING_MIN_TOKENS), 0),
             log_reduce_over_chars=max(_int(env, "CONTEXT_LOG_REDUCE_OVER_CHARS", 6000), 0),
             keep_errors=max(_int(env, "CONTEXT_KEEP_ERRORS", 3), 0),
+            test_outcomes=_flag(env, "CONTEXT_TEST_OUTCOMES"),
             trim_at_tokens=_int(env, "CONTEXT_TRIM_AT_TOKENS", DEFAULT_TRIM_AT_TOKENS),
             trim_at_by_model=_int(env, "CONTEXT_TRIM_AT_TOKENS", None) is None,
             trim_to_tokens=_positive_int(env, "CONTEXT_TRIM_TO_TOKENS", DEFAULT_TRIM_TO_TOKENS),
@@ -272,6 +309,10 @@ class Settings:
                                              DEFAULT_CLEAR_INPUTS_OVER_CHARS), 0),
             strip_old_reasoning=_flag(env, "CONTEXT_STRIP_OLD_REASONING", "1"),
             trim_min_gain_tokens=_int(env, "CONTEXT_TRIM_MIN_GAIN_TOKENS", DEFAULT_TRIM_MIN_GAIN_TOKENS),
+            clear_fill=_flag(env, "CONTEXT_CLEAR_FILL", "1"),
+            system_keep_tokens=max(_int(env, "CONTEXT_SYSTEM_KEEP_TOKENS", DEFAULT_SYSTEM_KEEP_TOKENS), 0),
+            stall_trims=max(_int(env, "CONTEXT_STALL_TRIMS", DEFAULT_STALL_TRIMS), 0),
+            stall_stop=max(_int(env, "CONTEXT_STALL_STOP", 0), 0),
             cold_trim=_flag(env, "CONTEXT_COLD_TRIM", "0"),
             cold_trim_seconds=_positive_int(env, "CONTEXT_COLD_TRIM_SECONDS", DEFAULT_COLD_TRIM_SECONDS),
             cold_trim_min_gain_tokens=max(_int(env, "CONTEXT_COLD_TRIM_MIN_GAIN_TOKENS",
@@ -291,6 +332,8 @@ class Settings:
             progress_note=_flag(env, "CONTEXT_PROGRESS_NOTE"),
             scratchpad=_flag(env, "CONTEXT_SCRATCHPAD"),
             scratchpad_nudge_at=_fraction(env, "CONTEXT_SCRATCHPAD_NUDGE_AT", DEFAULT_SCRATCHPAD_NUDGE_AT),
+            scratchpad_nudge_every_tokens=max(_int(env, "CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS", 0), 0),
+            scratchpad_max_chars=_scratchpad_max_chars(env),
             compress_over_tokens=_int(env, "CONTEXT_COMPRESS_OVER_TOKENS", DEFAULT_COMPRESS_OVER_TOKENS),
             chars_per_token=_positive_float(env, "CONTEXT_CHARS_PER_TOKEN", DEFAULT_CHARS_PER_TOKEN),
             context_dir=root / "context",
@@ -318,6 +361,17 @@ class Settings:
                     return tokens
             return self.trim_default
         return self.trim_at_tokens
+
+    def recap_limit_for(self, model):
+        """The prompt size at which a trim to model no longer waits for the recap (RECAP_HEADROOM_PERCENT)."""
+        trim_at = self.trim_at_for(model)
+        name = model.lower() if isinstance(model, str) else ""
+        if "claude" not in name:
+            return trim_at
+        limit = min(trim_at * (100 + RECAP_HEADROOM_PERCENT) // 100, RECAP_CLAUDE_MAX_TOKENS)
+        if "haiku" in name and trim_at < RECAP_HAIKU_MAX_TOKENS:
+            limit = min(limit, RECAP_HAIKU_MAX_TOKENS)
+        return max(limit, trim_at)
 
     def trim_to_for(self, model):
         """The token count a trim of a request to model (its id, or None) lands under."""

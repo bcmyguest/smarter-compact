@@ -210,6 +210,10 @@ class _Notes:
     """Where proxy notes go: inline and wrapped (wrap_note), unless note_role names the role of the mid-conversation
     system messages the client already sends (set per request from mid_system_role); then on NOTES_KEY."""
     note_role = None
+    # Indices of the client system messages the current trim lets go (core._released); set per request.
+    released = frozenset()
+    # Whether a cleared test run's placeholder carries its outcome (CONTEXT_TEST_OUTCOMES); set per request.
+    test_outcomes = False
 
     def mid_system_role(self, items):
         """Role of the first pinned item after an unpinned one: the route takes mid-conversation system messages."""
@@ -316,10 +320,9 @@ class AnthropicAdapter(_Notes):
                and b.get("tool_use_id") in ids else b for b in content]
         return item if all(a is b for a, b in zip(out, content)) else {**item, "content": out}
 
-    @staticmethod
-    def _masked(block):
+    def _masked(self, block):
         text = _plain_text(block.get("content", ""), ("text",))
-        placeholder = mask_placeholder(text)
+        placeholder = mask_placeholder(text, self.test_outcomes)
         if len(_compact_json(block.get("content", ""))) <= len(placeholder) or text.startswith((DEDUP_PREFIX,
                                                                                                     REUSE_PREFIX)):
             return block

@@ -567,6 +567,61 @@ Both failures stopped early, and both came after a trim. The ledger changed cost
    - **SWE-rebench** (`nebius/SWE-rebench`, 21k tasks, 7.5k prebuilt images, same schema, frontier ~64%, ~2.5M tokens per problem reported on its leaderboard) for volume and contamination control.
    - **Terminal-Bench 3.0/4.0** is the only family with published evidence of genuinely multi-hour sessions (8-hour timeouts, frontier ~34%), but it is Harbor-format with per-task verifiers, not instance-id/patch/F2P, so it needs a separate runner.
 
+## Why long sessions re-read the same files (2026-12-24)
+
+Long Claude Code sessions kept reading files they had already read. Two faults in v0.13.0 caused it.
+
+1. **Masking overrode "keep 10".** `CONTEXT_CLEAR_KEEP_RESULTS=10` promised the 10 newest results, but `CONTEXT_MASK_OBSERVATIONS=1`, also a default, masked everything before the last assistant message. Every trim left 2 readable results, with most of the target unused.
+2. **Client system messages never left.** Claude Code sends hook output and reminders as `system` messages. Each one stayed pinned, so the prompt grew past the target and trims came more often while freeing less.
+
+Now masking runs only with clearing off, a trim keeps as many recent results as fit under the target, and old system messages move to a blob.
+
+Replay of synthetic sessions of 4 to 400 steps at the Haiku defaults (trim at 95K, target 50K), counting whole results right after each trim:
+
+| Session | v0.13.0: whole results | Tokens after a trim | Trims | Now: whole results | Tokens after a trim | Trims |
+| --- | --- | --- | --- | --- | --- | --- |
+| 3,000-character results, a 1,500-character system message per step | 2 | 34K growing to 157K | 24 | 44 to 17 | 43K–53K | 11 |
+| 12,000-character results, same system messages | 2 | 17K growing to 162K | 95 | 11 to 10 | 40K–45K | 34 |
+
+Related papers, all from the last two months:
+
+- [Self-Induced Livelock in LLM Agent Harnesses](https://arxiv.org/abs/2612.29384) names this failure: compaction drops a file, reading it again triggers the next compaction. A session advances only if what always stays, the summary, the working set and one step of growth fit under the trigger. GPT-5-mini looped in 11 of 40 runs below that point and in none above it. Fault 2 raised what always stays; fault 1 shrank the working set.
+- [Wait… what was I doing?](https://arxiv.org/abs/2611.38421) keeps the agent's own words verbatim through compaction: 24 of 35 runs held their direction, against 12 and 13 of 35 for two summarizers. Our trims already keep them.
+- [Benchmarks Are Surprisingly Compaction-Friendly](https://arxiv.org/abs/2610.31778) found summaries drop process rules (35.9%) far more often than feature requests (6.2%). Short benchmark tasks hide this.
+
+The livelock paper also stops a session after three compactions without progress. We added that rule: after three trims without a new tool result the trim note warns the agent, and `CONTEXT_STALL_STOP` can stop the session ([stalled sessions](context-management.md#stalled-sessions)). On four benchmark runs, every gap between trims had at least one new result, so the warning would not have fired.
+
+### Trim timing: a break-even rule, tried and left out
+
+[Mark Now, Sweep Later](https://arxiv.org/abs/2612.28038) removes old results once the cache reads they have cost reach the price of rewriting what follows them. We replayed two untrimmed Haiku sessions from `bench/longrun` (140 and 136 requests, peak 288K and 287K tokens) at cache read 0.1×, cache write 2×, and 5× on prompts past 100K. The replay assumes the agent makes the same calls, so it measures cost only.
+
+| Rule | Cost against never trimming | Trims |
+| --- | --- | --- |
+| Fixed: 95K to 50K (ours) | 0.14× | 5 |
+| Break-even, with the 95K limit | 0.14× | 5 |
+| Break-even alone | 1.05× and 1.13× | 1 |
+| Clear each result once 10 newer ones exist | 1.51× and 1.59× | 80 |
+
+Below 95K the break-even point never arrives, so both limited rules make the same trims. With flat prices, limits of 95K to 250K and cache writes at 1×, 1.25× and 2×, the break-even rule tied the fixed one or cost up to 5% more. We kept the fixed limit.
+
+### More papers, December 2026
+
+Read in full or in the parts cited:
+
+- [Interrogate, Then Read](https://arxiv.org/abs/2612.38798): a small decision model answers typed questions about a tool result, and the agent sees a short card unless a gate asks for the full text. 47% fewer input tokens on web shopping. Coding agents are untested, and cards alone fail where the agent must track state.
+- [MiniMax Code](https://arxiv.org/abs/2612.13801): compacting at 0.6 of the window instead of 0.95 cut cost by 26–28% at the same score, with retrieval on. Without retrieval the score fell from 0.65 to 0.47.
+- [Where the Tokens Go](https://arxiv.org/abs/2612.11850): harness fixes cut tokens by 51% per 12-turn session on Opus 5.5. It names four cache faults: key drift from effort changes, tool-list changes, a self-edited system prompt, an uncached tail.
+- [Remembering Is Not Being Right](https://arxiv.org/abs/2612.11030): compaction with notes ends missed actions, but agents then act on their own wrong notes. Check state at the source.
+
+Abstract only:
+
+- [Residency Is Not Enough](https://arxiv.org/abs/2612.11419): batching history rewrites cuts prefill by 40%; surveys 19 harnesses.
+- [Frames](https://arxiv.org/abs/2612.25352): cache writes are 9.3% of tokens and 54–68% of input spend.
+- [CATCH](https://arxiv.org/abs/2612.15367): searching raw history recovers the needed state in 81–99% of paired tests, against 0–26% when the agent must choose what to keep beforehand. Plain keyword or vector search falls to 14–21% when the query's wording differs.
+- [SWELSP](https://arxiv.org/abs/2612.29124): adding symbol ids to shell output cut API cost by 10–30%.
+- [Self-Context](https://arxiv.org/abs/2612.01681): the agent folds and unfolds its own history.
+- [Just Redefine the Portal](https://arxiv.org/abs/2612.19499): the server hides old tokens without breaking the cache, which cuts uncached prefill by 63–86%. It needs control of the serving engine.
+
 ## More
 
 - [How it works](context-management.md) — trim pipeline

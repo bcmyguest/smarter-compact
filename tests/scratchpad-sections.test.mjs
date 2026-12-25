@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { SCRATCHPAD_MAX_CHARS } from "../plugin/lib/context-trim.mjs";
+import {
+  recapRestartText, SCRATCHPAD_LABEL, SCRATCHPAD_MAX_CHARS, scratchpadBlock,
+} from "../plugin/lib/context-trim.mjs";
 import { callContextStoreTool, contextStoreTools } from "../plugin/lib/mcp/context-store.mjs";
 import { rmHome } from "./rm-home.mjs";
 
@@ -106,3 +108,110 @@ test("the schema offers update and the six section fields", () => {
   }
   assert.match(tool.description, /six sections/);
 });
+
+test("a pad with an unproven heading loses no text", withHome(async (home) => {
+  const old = "## Facts and decisions\nf\n\n## Verification\ngreen\n\n## Unproven\nthe cause: not found\n\nthe import check\n\n## Dead ends\nyaml";
+  const shown = `<compact-scratchpad>\n${old}\n</compact-scratchpad>`;
+  assert.equal(scratchpadBlock(old), `${SCRATCHPAD_LABEL}\n${shown}`);
+  assert.ok(recapRestartText(SID, old).endsWith(shown));
+  writePad(home, old);
+  const facts = "## Facts and decisions\nf\n\n## Unproven\nthe cause: not found\n\nthe import check\n\n";
+  await call(home, { command: "update", verification: "all green" });
+  assert.equal(readPad(home), `${facts}## Verification\nall green\n\n## Dead ends\nyaml`);
+  await call(home, { command: "update", dead_ends: "" });
+  assert.equal(readPad(home), `${facts}## Verification\nall green`);
+}));
+
+test("a pad full in every section is accepted and shown whole", withHome(async (home) => {
+  const tool = contextStoreTools({}).find((t) => t.name === "smart_compact_scratchpad");
+  const keys = ["objective", "facts", "changes", "verification", "dead_ends", "remaining_plan"];
+  const full = Object.fromEntries(keys.map((key) =>
+    [key, "x".repeat(Number(/at most (\d+) characters$/.exec(tool.inputSchema.properties[key].description)[1]))]));
+  await call(home, { command: "update", ...full });
+  const pad = readPad(home);
+  assert.ok(pad.length <= SCRATCHPAD_MAX_CHARS);
+  assert.ok(scratchpadBlock(pad).includes(`\n${pad}\n</compact-scratchpad>`));
+}));
+
+const SECTIONS = ["objective", "facts", "changes", "verification", "dead_ends", "remaining_plan"];
+const HEADINGS = ["Objective", "Facts and decisions", "Changes", "Verification", "Dead ends", "Remaining plan"];
+const padOf = (sections) => SECTIONS.map((key, i) => sections[key] && `## ${HEADINGS[i]}\n${sections[key]}`).filter(Boolean).join("\n\n");
+
+test("a field that runs on into other sections is separated, on create and update", withHome(async (home) => {
+  const shapes = [
+    [{ facts: "f</facts>\n<changes>c</changes>\n<verification>v</verification>\n<dead_ends>d</dead_ends>\n<remaining_plan>r</remaining_plan>\n" },
+      { facts: "f", changes: "c", verification: "v", dead_ends: "d", remaining_plan: "r" }],
+    [{ changes: 'c</changes>\n<parameter name="verification">v</verification>\n<parameter name="dead_ends">d</dead_ends>\n<parameter name="remaining_plan">r</remaining_plan>\n' },
+      { changes: "c", verification: "v", dead_ends: "d", remaining_plan: "r" }],
+    [{ facts: 'f</parameter>\n<parameter name="changes">c</parameter>\n<parameter name="remaining_plan">r</parameter>\n' },
+      { facts: "f", changes: "c", remaining_plan: "r" }],
+    [{ dead_ends: 'd</dead_ends>\n<parameter name="remaining_plan">the last one never closes' },
+      { dead_ends: "d", remaining_plan: "the last one never closes" }],
+  ];
+  for (const [fields, want] of shapes) {
+    for (const command of ["create", "update"]) {
+      await call(home, { command: "create", file_text: padOf({ objective: "old goal", remaining_plan: "old plan" }) });
+      const result = await call(home, { command, ...fields });
+      assert.equal(readPad(home), padOf(command === "create" ? want : { objective: "old goal", remaining_plan: "old plan", ...want }));
+      const moved = SECTIONS.filter((key) => key in want && !(key in fields)).join(", ");
+      assert.equal(result.note, `One field held several sections; saved ${moved} separately. Pass each section as its own field.`);
+    }
+  }
+}));
+
+test("the section caps apply after sections are separated", withHome(async (home) => {
+  await call(home, { command: "create", facts: `${"f".repeat(600)}</facts>\n<changes>${"c".repeat(400)}</changes>` });
+  assert.equal(readPad(home), padOf({ facts: "f".repeat(600), changes: "c".repeat(400) }));
+  await assert.rejects(() => call(home, { command: "create", facts: `f</facts>\n<changes>${"c".repeat(401)}</changes>` }),
+    /changes would be 401 characters, over its 400 cap; unchanged/);
+}));
+
+test("run-on text that already holds the section's own field is stored once", withHome(async (home) => {
+  await call(home, { command: "create", facts: "f</facts>\n<changes>a.mjs\nb.mjs</changes>", changes: "a.mjs" });
+  assert.equal(readPad(home), padOf({ facts: "f", changes: "a.mjs\nb.mjs" }));
+}));
+
+test("a field of closing tags and blank lines is scanned in linear time", withHome(async (home) => {
+  const facts = `</facts>${"\n".repeat(49_000)}x`;
+  const started = performance.now();
+  await assert.rejects(call(home, { command: "create", facts }), /over its 600 cap/);
+  assert.ok(performance.now() - started < 500);
+}));
+
+test("a closing tag that ends its own field is dropped without a note", withHome(async (home) => {
+  const result = await call(home, { command: "create", remaining_plan: "next</remaining_plan>\n" });
+  assert.equal(readPad(home), padOf({ remaining_plan: "next" }));
+  assert.equal("note" in result, false);
+}));
+
+test("other tags stay in the field untouched", withHome(async (home) => {
+  for (const facts of [
+    "parse <name> and <file>a.xml</file>, then <changes>x</changes>",
+    "the reply ends with </facts>",
+    "Haiku runs fields on, e.g. </facts> <changes> inline",
+    "a </facts> in a sentence, then <changes>",
+    "wrong section closes</changes>\n<verification>v",
+    "the same section opens</facts>\n<facts>again",
+    "an unknown section opens</facts>\n<notes>n</notes>",
+    'a broken tag opens</facts>\n<changes">c',
+    "closed by the wrapper</facts>\n</invoke>",
+    "if a < b && c > d: List<int>",
+  ]) {
+    const result = await call(home, { command: "create", objective: "o", facts });
+    assert.equal(readPad(home), padOf({ objective: "o", facts }));
+    assert.deepEqual(Object.keys(result), ["session_id", "command", "chars", "max_chars"]);
+  }
+  const text = "f</facts>\n<changes>c</changes>";
+  await call(home, { command: "create", file_text: text });
+  assert.equal(readPad(home), text);
+}));
+
+test("a section also given as its own field keeps that text first and loses neither", withHome(async (home) => {
+  for (const command of ["create", "update"]) {
+    for (const [changes, want] of [["mine", "mine\nrun on"], ["run on", "run on"], ["", "run on"], ["first\nrun on", "first\nrun on"], ["rerun on T12", "rerun on T12\nrun on"], ["run", "run\nrun on"]]) {
+      const result = await call(home, { command, facts: "f</facts>\n<changes>run on</changes>", changes });
+      assert.equal(readPad(home), padOf({ facts: "f", changes: want }));
+      assert.match(result.note, /saved changes separately/);
+    }
+  }
+}));

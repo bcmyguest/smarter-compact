@@ -1,6 +1,6 @@
 # Benchmarks
 
-On ContextBench with Claude Haiku 5.5, smart compaction cost 85% less than keeping everything, averaged over four task sizes, and scored higher on every log-triage size. On kv-store every setting scored 1.00.
+On ContextBench with Claude Haiku 5.5, smart compaction cost 85% less than keeping everything, averaged over four task sizes, and scored higher on every log-triage size. On kv-store every setting scored 1.00. Native compaction never fired there. Held to a 100K limit in [long bug-fixing sessions](#long-sessions-that-return-to-the-same-files-2026-12-24), it cost less than smart compaction.
 
 The benchmark is [ContextBench](https://github.com/RulinShao/ContextBench) (Context Language Models, [arXiv:2609.37725](https://arxiv.org/abs/2609.37725), [Hugging Face dataset](https://huggingface.co/datasets/context-language-model/ContextBench)). `kv-store` asks for earlier values; `log-triage` asks lookup and count questions. Three settings ran on the same held-out seeds through Claude Code in headless strict mode, which has no Bash or file tools:
 
@@ -128,3 +128,35 @@ Decision for the plan's two questions:
 Per the null-result policy, this run is not repeated until the measured code changes. The raw episodes (`bench/compactbench/results/episodes.jsonl`) stay out of git, because `results/` is ignored.
 
 How trimming works: [How it works](context-management.md).
+
+# Long sessions that return to the same files (2026-12-24)
+
+Claude Haiku 5.5 fixed 37 or 38 planted bugs per session across eight modules, one session per setup and task. All four setups ran on the first four tasks:
+
+<p align="center">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="media/longrun-setups-dark.png" />
+<img src="media/longrun-setups.png" alt="Tickets fixed of 148 and cost per session: keep everything 146, $1.43; native compaction with a 100K limit 142, $0.20; Smarter Compact 0.13.0 141, $1.99; this version 136, $0.28" width="720" />
+</picture>
+</p>
+
+| Setup, first four tasks | Tickets fixed | Source lines shown again (mean) | Cost (mean) |
+|---|---|---|---|
+| Keep everything (Claude Code alone) | 146 of 148 | 310 | $1.43 |
+| Native compaction under 100K | 142 of 148 | 1,143 | $0.20 |
+| v0.13.0 | 141 of 148 | 2,038 | $1.99 |
+| This version | 136 of 148 | 1,412 | $0.28 |
+
+Two setups also ran on four fresh tasks:
+
+| Setup | First four | Fresh four | All eight | Cost (mean of eight) |
+|---|---|---|---|---|
+| Native compaction under 100K | 142 of 148 | 120 of 150 | 262 of 298 | $0.17 |
+| This version | 136 of 148 | 132 of 150 | 268 of 298 | $0.25 |
+
+- **Native compaction costs less.** It was cheaper on seven of eight tasks. Its ticket total is lower because of one session that stopped with 27 tickets open; on each of the other seven tasks it fixed at least as many.
+- **This version is far cheaper than v0.13.0** and reads fewer lines again. It fixed 5 fewer tickets; an earlier build with the same trim settings fixed 140, so part of that gap may be chance.
+- **Most of the saving is Haiku's price step** at 100K tokens. At the lower rate throughout, keeping everything costs $0.33 a session and v0.13.0 $0.58.
+- **Tried and not adopted:** trimming to 25K with longer notes saved 24% on the first four tasks, then cost 15% more on the fresh four. Restarting from the notes fixed 145 of 148 at $0.28, but failed the cost rule written beforehand and has not been checked on fresh tasks.
+
+One model, one repository, one session per setup and task. "This version" was measured on three successive builds of this release (task 1, tasks 2–4, fresh tasks) with the same trim settings. Plan, rows and limits: [bench/longrun](../bench/longrun/README.md).

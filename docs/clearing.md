@@ -4,8 +4,8 @@ A trim can shrink the context without deleting turns. It replaces old tool outpu
 
 | Setting | Default | What a trim replaces |
 | --- | --- | --- |
-| `CONTEXT_CLEAR_KEEP_RESULTS` | `10` | Every tool result except the 10 newest, across the whole kept context |
-| `CONTEXT_MASK_OBSERVATIONS` | `1` | The tool results in the kept region before the latest run of tool calls, except the message right before that run |
+| `CONTEXT_CLEAR_KEEP_RESULTS` | `10` | Old tool results across the whole kept context; about the 10 newest stay, more or fewer as the trim target allows |
+| `CONTEXT_MASK_OBSERVATIONS` | `1` | Only with clearing off: the tool results in the kept region before the latest run of tool calls, except the message right before that run |
 | `CONTEXT_CLEAR_INPUTS_OVER_CHARS` | `2000` | Each string over this many characters in the input of a call whose result is cleared, masked or evicted; `0` off |
 
 A replaced result names its own blob:
@@ -20,11 +20,13 @@ A replaced result names its own blob:
 
 When a request reaches the trim threshold, the proxy first tries clearing alone. It keeps the current cut (or the first user turn, dropping nothing) and replaces every tool result older than the `N`-th newest. With `CONTEXT_STRIP_OLD_REASONING` on (the default), the same estimate also removes the thinking of every assistant message but the latest ([reasoning](context-store.md#signed-reasoning)). A trim with no result to clear still tries stripping alone. If the estimate then falls under the trim target `CONTEXT_TRIM_TO_TOKENS`, that is the whole trim. Its note then only says how to fetch a cleared result back, or, when only reasoning went, that every message is still there. Otherwise the proxy also drops the oldest turns down to the target, as a plain [trim](context-management.md) does. Requiring extra headroom below the threshold (`CONTEXT_CLEAR_FIT`) did not help ([context research](context-research.md)). The clear bound only moves forward, and later requests re-render it byte for byte, so the prompt cache stays warm between trims. `0` turns clearing off.
 
+`CONTEXT_CLEAR_FILL` (on by default) sets how many results stay from the room under the target: small results stay by the dozen, large ones by the handful, never fewer than 2. `0` keeps exactly `N`.
+
 ## Masking (`CONTEXT_MASK_OBSERVATIONS`)
 
 Masking applies to the turns a trim keeps. In the region before the latest run of tool calls, each tool result whose call is also in that region becomes the placeholder; the message right before the latest run keeps its results. Masking wins over `CONTEXT_STRIP_PROSE`, which would remove the calls as well. `0` turns it off.
 
-With clearing on, masking mostly touches results clearing has already replaced.
+Masking runs only with clearing off. Up to v0.13.0 it ran on top of clearing and hid all but the last 2 results, which made agents read the same files again ([research](context-research.md#why-long-sessions-re-read-the-same-files-2026-12-24)).
 
 ## Input clearing (`CONTEXT_CLEAR_INPUTS_OVER_CHARS`)
 
@@ -110,7 +112,26 @@ Measured offline on `tb21-h55-inputs` and `tb21-h55-reuse` (48 trials) at `6000`
 
 ## Error results (`CONTEXT_KEEP_ERRORS`)
 
-On by default (`3`); `0` turns it off. With `K` > 0, each trim records the call ids of the K newest error tool results of at most 2,000 characters (`KEEP_ERRORS_MAX_CHARS`) the view still shows whole (thread key `keep_errors`); a longer error is cleared and masked as usual, so one large error never holds the view over its target. Clearing, observation masking and input clearing leave those results and their calls' inputs whole until the next trim, which records a new set. A result already cleared stays cleared, so the set only moves forward and requests between trims render the same bytes. A result counts as an error when its block says so (Anthropic `is_error`, an OpenCode 2 `error` result) or a line of it starts with `Exit code N` (N ≠ 0), `Traceback (most recent call last)`, `<Name>Error: ` / `<Name>Exception: `, `FAILED`, `FAIL`, `ERROR` or `error: `, or contains `command not found` or `No such file or directory`. Results are cleared on the Anthropic route and in the OpenCode 2 / Pi plugin, so those are where this applies. A trim may still drop the turn that holds an error.
+On by default (`3`); `0` turns it off. With `K` > 0, each trim records the call ids of the K newest error tool results of at most 2,000 characters (`KEEP_ERRORS_MAX_CHARS`) the view still shows whole (thread key `keep_errors`); a longer error is cleared and masked as usual, so one large error never holds the view over its target. Clearing, observation masking and input clearing leave those results and their calls' inputs whole until the next trim, which records a new set. A result already cleared stays cleared, so the set only moves forward and requests between trims render the same bytes. A result counts as an error when its block says so (Anthropic `is_error`, an OpenCode 2 `error` result) or a line of it starts with `Exit code N` (N ≠ 0), `Traceback (most recent call last)`, `<Name>Error: ` / `<Name>Exception: `, `FAILED`, `FAIL`, `ERROR` or `error: `, or contains `command not found` or `No such file or directory`. Results are cleared on the Anthropic route and in the OpenCode 2 / Pi plugin, so those are where this applies. A trim may still drop the turn that holds an error. Test runs follow [their own rule](#test-runs-context_test_outcomes).
+
+## Test runs (`CONTEXT_TEST_OUTCOMES`)
+
+On by default; `0` turns it off. A finished test run rarely matters beyond its outcome, so the placeholder of a cleared run keeps it:
+
+```text
+[smarter-compact: tool output cleared to save context; smart_compact_get(id="<id>") returns it]
+Test outcome: Exit code 1; 2 failed, 3 passed in 0.10s; FAILED tests/a.py::t2
+```
+
+- The outcome holds the runner's own summary lines. A failed run adds the names of its failing tests.
+- It is at most 300 characters. `… N more` counts what is left out, and failures come before packages that passed.
+- Every part is copied from the output. A pass is never inferred. A vitest run with an `Errors  N errors` line failed, even when every test passed.
+- It reads pytest, unittest, go test, cargo test, jest, vitest, `node --test` and Maven. Any other output gets the plain placeholder.
+- It depends only on the result's text, so later requests render the same bytes.
+
+One failed run stays whole: the newest one whose command has not passed since. Only the result of a shell command that runs tests (`pytest`, `npm test`, `go test` and the like) counts; a log shown by `cat` or `smart_compact_get` never does, because no later pass could release it. Two commands are the same when their text matches, spaces aside. Each trim decides this and records the call id (thread key `keep_test`), so nothing changes between trims. The run is cleared like any other when the view would not fit the trim target with it whole.
+
+`CONTEXT_KEEP_ERRORS` skips test runs while this is on, so older failed runs keep only their outcome. Like that setting, it applies on the Anthropic route and in the OpenCode 2 / Pi plugin.
 
 ## Getting a result back
 

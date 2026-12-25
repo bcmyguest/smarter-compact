@@ -48,7 +48,8 @@ ARM_ENV_KEYS = ("CONTEXT_TRIM_AT_TOKENS", "CONTEXT_TRIM_TO_TOKENS", "CONTEXT_STR
                 "CONTEXT_SERVER_CLEAR", "CONTEXT_SERVER_CLEAR_TRIGGER_TOKENS", "CONTEXT_SERVER_CLEAR_KEEP_TOOL_USES",
                 "CONTEXT_SERVER_CLEAR_AT_LEAST_TOKENS", "CONTEXT_CLEAR_KEEP_RESULTS",
                 "CONTEXT_CLEAR_INPUTS_OVER_CHARS", "CONTEXT_STRIP_OLD_REASONING",
-                "CONTEXT_SCRATCHPAD", "CONTEXT_SCRATCHPAD_NUDGE_AT", "CONTEXT_EVICTION", "CONTEXT_EVICTION_BATCH", "CONTEXT_EVICTION_KEEP",
+                "CONTEXT_SCRATCHPAD", "CONTEXT_SCRATCHPAD_NUDGE_AT", "CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS",
+                "CONTEXT_SCRATCHPAD_MAX_CHARS", "CONTEXT_RECAP_RESTART", "CONTEXT_CLEAR_FILL", "CONTEXT_EVICTION", "CONTEXT_EVICTION_BATCH", "CONTEXT_EVICTION_KEEP",
                 "CONTEXT_REUSE_RULES", "CONTEXT_DEDUP_RESULTS", "CONTEXT_LEDGER", "CONTEXT_STRIP_REASONING_EVERY",
                 "CONTEXT_STRIP_REASONING_MIN_TOKENS", "CONTEXT_LOG_REDUCE_OVER_CHARS", "CONTEXT_KEEP_ERRORS",
                 "CONTEXT_COLD_TRIM", "CONTEXT_COLD_TRIM_SECONDS", "CONTEXT_COLD_TRIM_MIN_GAIN_TOKENS", "CONTEXT_CACHE_TTL_SPLIT")
@@ -171,12 +172,14 @@ class ScClaudeSmarterCompact(ScClaudeBase):
             f"grep -q {name} {REPO}/proxy/smarter_compact/settings.py || "
             f"{{ echo 'FATAL: mounted proxy lacks {name}'; exit 1; }}; "
             for name in self.REQUIRES_PROXY_SETTINGS)
+        # The MCP server reads the pad cap from its own environment.
+        mcp_env = {**self.MCP_ENV, **{k: v for k, v in self.extra_env.items() if k == "CONTEXT_SCRATCHPAD_MAX_CHARS"}}
         recall = (
             # The plugin's MCP server loads from $HOME/.claude's marketplace, invisible under
             # CLAUDE_CONFIG_DIR; register it user-scoped there (Harbor writes this file only
             # when its own mcp_servers option is set).
             f'python3 -c {shlex.quote(_MCP_REGISTER)} {dest}/.claude.json "$NODE_BIN"'
-            + (f" {shlex.quote(json.dumps(self.MCP_ENV))}" if self.MCP_ENV else "") + " || "
+            + (f" {shlex.quote(json.dumps(mcp_env))}" if mcp_env else "") + " || "
             "{ echo 'FATAL: recall MCP not registered'; exit 1; }; "
         ) if self.RECALL_TOOLS else (
             f"! grep -qs smarter-compact {dest}/.claude.json || "
