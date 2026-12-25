@@ -1,0 +1,13 @@
+run	arm	task	exit	minutes	fixed	tickets	broke	calls	requests	shown	again	trims	peak	cost	end
+s1-new	new	s1	0	6.3	36	37	0	157	152	2420	1003	4	94907	0.224	success
+s1-old	old	s1	0	13.5	36	37	0	242	201	4113	2371	15	164367	2.169	success
+s1-plain	plain	s1	0	8.2	37	37	0	139	140	2460	371	0	287886	1.46	success
+s2-new	new	s2	0	11.8	33	37	0	209	173	2553	1132	7	94600	0.296	success
+s2-old	old	s2	0	9.1	33	37	0	189	161	3069	1574	10	135247	1.092	success
+s2-plain	plain	s2	0	8.7	36	37	0	135	136	2201	314	0	286515	1.46	success
+s3-new	new	s3	0	11.7	36	37	0	196	163	3657	2044	7	94608	0.304	success
+s3-old	old	s3	0	15.7	36	37	0	224	185	3350	1610	14	154811	1.944	success
+s3-plain	plain	s3	0	10.7	37	37	0	165	166	2422	319	0	327244	1.933	success
+s5-new	new	s5	0	12.7	35	37	0	175	141	2584	840	5	94697	0.236	success
+s5-old	old	s5	0	16.9	36	37	0	267	224	4448	2598	17	182496	2.744	success
+s5-plain	plain	s5	0	6.5	36	37	0	100	101	2078	234	0	226255	0.866	success
