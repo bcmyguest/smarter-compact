@@ -32,7 +32,7 @@ from .adapters import (
     _plain_text,
     adapter_for,
     strip_reminders,
-    typed_text,
+    typed,
 )
 from .compress import (
     DEDUP_MIN_CHARS,
@@ -536,11 +536,11 @@ def restart_pointers(adapter, items, sid, names=None, gone=None):
 def restart_said(adapter, items, sid, names=None, shown=(), gone=None):
     """The restart note's list of the user's messages in items, but for the ones at the `shown` indices (ledger.said);
     gone: _forgotten."""
-    names, texts = names or _LEGACY_NAMES, []
+    names, texts, dropped = names or _LEGACY_NAMES, [], 0
     for j, x in enumerate(items):
-        if j in shown or not _user_spoke(adapter, [x], typed_text):
+        if j in shown or not adapter.is_first_user(x):
             continue
-        content, own = x.get("content"), []
+        content, own, lost = x.get("content"), [], False
         rows = adapter.rows(x, {}) if gone else []
         clean = [_redacted(row, gone) for row in rows]
         if clean != [row[3] for row in rows]:
@@ -549,12 +549,16 @@ def restart_said(adapter, items, sid, names=None, shown=(), gone=None):
             text = b.get("text") if isinstance(b, dict) else b
             if isinstance(b, dict) and b.get("type") == "tool_result":
                 continue
-            text = typed_text(text) if isinstance(text, str) else f"[{b.get('type', 'part')}]" if isinstance(b, dict) else ""
-            if text and not _CLIENT_TEXT_RE.match(text):
+            text, more = typed(text) if isinstance(text, str) else (f"[{b.get('type', 'part')}]" if isinstance(b, dict) else "", False)
+            if _CLIENT_TEXT_RE.match(text):
+                continue
+            lost = lost or more
+            if text:
                 own.append(text)
         if own:
             texts.append("\n".join(own))
-    return ledger_mod.said(texts, f'{names["search"]}(session_id="{sid}", query="<words from the line>", role="user")')
+        dropped += lost
+    return ledger_mod.said(texts, f'{names["search"]}(session_id="{sid}", query="<words from the line>", role="user")', dropped)
 
 
 def _nudged(adapter, items, at, text):
@@ -1154,7 +1158,7 @@ def restart_keep(adapter, items, first, at, tail):
         after = j
         if j < at and finished:
             break
-        if _user_spoke(adapter, [items[j]], typed_text):
+        if _user_spoke(adapter, [items[j]], lambda text: any(typed(text))):
             start = restart_tail(adapter, items[:j + 1]) if adapter.result_ids(items[j]) else j
             if j >= at:
                 tail = start

@@ -17,8 +17,10 @@ from .compress import (
 )
 
 _REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
-# The same with the id attribute Claude Code may add, on both tags.
-_TAGGED_RE = re.compile(r'<system-reminder((?: id="[0-9a-f]+")?)>\n?(.*?)\n?</system-reminder\1>', re.DOTALL)
+# Any spelling of either tag; the group is the slash of a closing one.
+_REMINDER_TAG_RE = re.compile(r"<\s*(?:(/)\s*)?system-reminder\b[^>]*>?", re.IGNORECASE)
+# One whole reminder as Claude Code writes it, with the id it may add on both tags.
+_WRAPPED_RE = re.compile(r'<system-reminder((?: id="[0-9a-f]+")?)>\n(.*)\n</system-reminder\1>', re.DOTALL)
 # How Claude Code (2.1.229 to 2.1.353) wraps a message the user sends while the agent works, inside a reminder or bare.
 MID_TURN_HEAD = "The user sent a new message while you were working:\n"
 MID_TURN_TAIL = "\n\nThis is how Claude Code surfaces messages the user sends mid-turn "
@@ -206,14 +208,24 @@ def strip_reminders(text):
     return _REMINDER_RE.sub("", text).strip()
 
 
-def typed_text(text):
-    """text without system reminders, but for the messages a user sent mid-turn, which lose only their wrapper."""
-    def sent(body):
-        own, tail, rest = body[len(MID_TURN_HEAD):].rpartition(MID_TURN_TAIL)
-        return own if tail else rest
+def typed(text):
+    """(the user's own words in one text part, whether it holds other text that may be theirs).
 
-    text = _TAGGED_RE.sub(lambda m: sent(m[2]) if m[2].startswith(MID_TURN_HEAD) else "", text).strip()
-    return sent(text) if text.startswith(MID_TURN_HEAD) else text
+    Hook and tool text can close a reminder, so only a part that is one whole mid-turn message, or the text before the
+    first reminder tag, counts as the user's.
+    """
+    text = text.strip()
+    whole = _WRAPPED_RE.fullmatch(text)
+    if whole and whole[2].startswith(MID_TURN_HEAD) and not _REMINDER_TAG_RE.search(whole[2]):
+        text = whole[2]
+    own, *rest = _REMINDER_TAG_RE.split(text)
+    if own.startswith(MID_TURN_HEAD):
+        sent, tail, bare = own[len(MID_TURN_HEAD):].rpartition(MID_TURN_TAIL)
+        own = sent if tail else bare
+    # Text after a closing tag is outside a reminder; a mid-turn message may also open one.
+    lost = any(part.strip() if slash else part.lstrip().startswith(MID_TURN_HEAD)
+               for slash, part in zip(rest[::2], rest[1::2]))
+    return own.strip(), lost
 
 
 def wrap_note(text):

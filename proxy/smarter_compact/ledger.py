@@ -618,15 +618,16 @@ def _recorded(steps):
     return {"written": written, "reads": reads, "runs": runs}
 
 
-def said(texts, search):
+def said(texts, search, dropped=0):
     """The restart note's list of the user's messages, oldest first, at most SAID_MAX_CHARS; "" for none. Over that, the
-    longest are cut first, then the middle ones left out: the newest corrections and the oldest rules stay."""
+    longest are cut first, then the middle ones left out: the newest corrections and the oldest rules stay. dropped: messages
+    with text that may not be the user's, counted as left out."""
     lines = [_inert(t) for t in texts]
-    if not lines:
+    if not lines and not dropped:
         return ""
     mark, find = "([…] marks a cut.", f"Full text: {search})"
     gap = f"(Messages left out here: {{}}. {find}"
-    room = SAID_MAX_CHARS - len(SAID_HEAD) - 1 - len(gap.format(len(lines))) - 1 - len(mark) - 1
+    room = SAID_MAX_CHARS - len(SAID_HEAD) - 1 - len(gap.format(len(lines) + dropped)) - 1 - len(mark) - 1
     left, limit = room - 3 * len(lines), None
     for k, size in enumerate(sorted(len(line) for line in lines)):
         share = left // (len(lines) - k)
@@ -635,7 +636,7 @@ def said(texts, search):
             break
         left -= size
     if limit is None:
-        return "\n".join([SAID_HEAD, *(f"- {line}" for line in lines)])
+        return "\n".join([SAID_HEAD, *(f"- {line}" for line in lines), *([gap.format(dropped)] if dropped else [])])
     lines = [f"- {_cut(line, limit, ' […] ')}" for line in lines]
     old, new = [], []
     for k in range(len(lines)):
@@ -644,7 +645,7 @@ def said(texts, search):
             break
         (old if k % 2 else new).append(line)
         room -= len(line) + 1
-    hidden = len(lines) - len(old) - len(new)
+    hidden = len(lines) - len(old) - len(new) + dropped
     middle, foot = ([gap.format(hidden)], f"{mark})") if hidden else ([], f"{mark} {find}")
     return "\n".join([SAID_HEAD, *old, *middle, *new[::-1], foot])
 

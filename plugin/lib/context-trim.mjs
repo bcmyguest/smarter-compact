@@ -272,8 +272,9 @@ const MAX_CHARS_PER_TOKEN = 8.0;
 const MAX_USAGE_THREADS = 32;
 const BLOB_REF_RE = /smart_compact_get\(id="([0-9a-f]{16})"\)/;
 const REMINDER_RE = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
-/** Reminders with Claude Code's id attribute too, and its wrapper around a mid-turn user message; proxy adapters.py. */
-const TAGGED_RE = /<system-reminder((?: id="[0-9a-f]+")?)>\n?([\s\S]*?)\n?<\/system-reminder\1>/g;
+/** Any spelling of a reminder tag, one whole reminder, and Claude Code's wrapper around a mid-turn message; proxy adapters.py. */
+const REMINDER_TAG_RE = /<\s*(?:(\/)\s*)?system-reminder\b[^>]*>?/i;
+const WRAPPED_RE = /^<system-reminder((?: id="[0-9a-f]+")?)>\n([\s\S]*)\n<\/system-reminder\1>$/;
 const MID_TURN_HEAD = "The user sent a new message while you were working:\n";
 const MID_TURN_TAIL = "\n\nThis is how Claude Code surfaces messages the user sends mid-turn ";
 const locks = new Map();
@@ -589,14 +590,19 @@ export function stripReminders(text) {
   return text.replace(REMINDER_RE, "").trim();
 }
 
-/** text without system reminders, but for the messages a user sent mid-turn, which lose only their wrapper; proxy typed_text. */
-function typedText(text) {
-  const sent = (body) => {
-    const end = body.lastIndexOf(MID_TURN_TAIL);
-    return body.slice(MID_TURN_HEAD.length, end >= MID_TURN_HEAD.length ? end : undefined);
-  };
-  const own = text.replace(TAGGED_RE, (_, id, body) => (body.startsWith(MID_TURN_HEAD) ? sent(body) : "")).trim();
-  return own.startsWith(MID_TURN_HEAD) ? sent(own) : own;
+/** [the user's own words in one text part, whether it holds other text that may be theirs]; proxy typed. */
+function typed(text) {
+  const whole = WRAPPED_RE.exec(text.trim());
+  const body = whole?.[2].startsWith(MID_TURN_HEAD) && !REMINDER_TAG_RE.test(whole[2]) ? whole[2] : text.trim();
+  let [own, ...rest] = body.split(REMINDER_TAG_RE);
+  if (own.startsWith(MID_TURN_HEAD)) {
+    own = own.slice(MID_TURN_HEAD.length);
+    const end = own.lastIndexOf(MID_TURN_TAIL);
+    if (end >= 0) own = own.slice(0, end);
+  }
+  // Text after a closing tag is outside a reminder; a mid-turn message may also open one.
+  const lost = rest.some((part, k) => k % 2 && (rest[k - 1] ? part.trim() : part.trimStart().startsWith(MID_TURN_HEAD)));
+  return [own.trim(), lost];
 }
 
 // OpenCode 2 message rules (the proxy's adapter interface).
@@ -1704,11 +1710,13 @@ export function restartPointers(items, sid, names = LEGACY_RECALL_NAMES, gone = 
 
 /** The restart note's list of the user's messages in items, but for the ones at the `shown` indices; gone: forgottenRows. Proxy restart_said. */
 export function restartSaid(items, sid, names = LEGACY_RECALL_NAMES, shown = new Set(), gone = new Map()) {
-  const texts = items.filter((m, j) => !shown.has(j) && userSpoke([m], typedText)).map((m) => parts(m)
+  const read = items.filter((m, j) => !shown.has(j) && m?.role === "user").map((m) => parts(m)
     .filter((p) => p?.type !== "tool-result")
-    .map((p) => (typeof p?.text === "string" ? typedText(redacted("user", "text", null, p.text, gone)) : `[${p?.type ?? "part"}]`))
-    .filter((text) => text && !CLIENT_TEXT_RE.test(text)).join("\n")).filter(Boolean);
-  return said(texts, `${names.search}(session_id="${sid}", query="<words from the line>", role="user")`);
+    .map((p) => (typeof p?.text === "string" ? typed(redacted("user", "text", null, p.text, gone)) : [`[${p?.type ?? "part"}]`, false]))
+    .filter(([text]) => !CLIENT_TEXT_RE.test(text)));
+  const texts = read.map((own) => own.map(([text]) => text).filter(Boolean).join("\n")).filter(Boolean);
+  return said(texts, `${names.search}(session_id="${sid}", query="<words from the line>", role="user")`,
+    read.filter((own) => own.some(([, lost]) => lost)).length);
 }
 
 /** The message with note appended: a text part on a user message, after a tool message's last text result; else null. */
@@ -1786,7 +1794,7 @@ export function restartKeep(items, first, at, tail) {
     finished ||= isReply(items[j]) && items[after]?.role !== "assistant";
     after = j;
     if (j < at && finished) break;
-    if (!userSpoke([items[j]], typedText)) continue;
+    if (!userSpoke([items[j]], (text) => typed(text).some(Boolean))) continue;
     const start = resultIds(items[j]).size ? restartTail(items.slice(0, j + 1)) : j;
     if (j >= at) tail = start;
     else for (let k = start; k <= j; k++) kept.add(k);
