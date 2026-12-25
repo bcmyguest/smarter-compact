@@ -25,5 +25,9 @@ share of the questions answered. Also tickets fixed (the module's own left out),
 **Smoke test.** One session per arm on longrun seed 9, not scored. Native must compact, `current` trim and `lean` restart, or the job is too short.
 Changes to the job after the smoke test are written here before any scored session.
 
+*Change 1, before any scored session.* In the first smoke test an agent loaded compiled copies of the unbroken library that the generator had
+left in `__pycache__`. Both sessions were stopped and the files are now left out. Longrun seeds 6 to 9 had the same files; in every
+command of those sessions they appear only as a folder to skip in a `diff`.
+
 **Exclusions.** Only sessions ended by a login, network or rate-limit error; rerun once. **Budget.** About $6; stop at $12.
 A null result is published.

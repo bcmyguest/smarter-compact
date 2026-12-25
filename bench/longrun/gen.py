@@ -107,7 +107,7 @@ def main():
         rng.shuffle(group)
     tickets = [g[i] for i in range(per) for g in found if i < len(g)][:count]
     work = out / "work"
-    shutil.copytree(src, out / "clean", ignore=shutil.ignore_patterns(".git", "docs", ".github"))
+    shutil.copytree(src, out / "clean", ignore=shutil.ignore_patterns(".git", "docs", ".github", "__pycache__"))
     shutil.copytree(out / "clean", work)
     for module in MODULES:
         raw = (work / "boltons" / f"{module}.py").read_bytes()

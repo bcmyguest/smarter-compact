@@ -36,7 +36,7 @@ def main():
     src, out, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])
     rng = random.Random(f"mixed-{seed}")
     shutil.rmtree(out, ignore_errors=True)
-    shutil.copytree(src / "work", out / "work")
+    shutil.copytree(src / "work", out / "work", ignore=shutil.ignore_patterns("__pycache__"))  # compiled copies of the unbroken code
     (out / "work/tools").mkdir()
     (out / "work/tools/check_all.py").write_text(CHECK_ALL)
     tickets = json.loads((src / "answer.json").read_text())["tickets"]
