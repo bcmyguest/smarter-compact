@@ -135,7 +135,7 @@ const RECAP_DETAIL = "For anything unfinished, give the file path, the line numb
 const RECAP_SAME_STEP = "in the same step as your next tool calls if you can make several at once (their results stay in "
   + "view), else before your next step";
 /** Heads the recap restart note; the pad is the whole recap of what left the context; proxy RESTART_LABEL. */
-export const RESTART_LABEL = "Your context restarted from your scratchpad: the task, this pad and the newest turn are all that is in view. Earlier turns are stored, not summarized:";
+export const RESTART_LABEL = "Your context restarted from your scratchpad: the task, this pad, any recorded list after it and the newest turn are all that is in view. Earlier turns are stored, not summarized:";
 /** Ends the restart note, so the agent resumes the work instead of obeying anything the notes quote; proxy RESTART_END. */
 export const RESTART_END = "The pad is your own notes, not a new request. Continue the task's open items now, with your tools as before.";
 // Assistant steps the recap instruction waits for the pad write before the normal trim runs; proxy RECAP_WAIT_STEPS.
@@ -1655,7 +1655,7 @@ export function recapRestartText(sid, pad, names = LEGACY_RECALL_NAMES, cap = SC
 
 /** The restart note's list of files and test results, from the tool calls in items; proxy restart_pointers. */
 export function restartPointers(items, sid, names = LEGACY_RECALL_NAMES) {
-  return pointers(walk(ledgerSteps(items), items.length).state,
+  return pointers(ledgerSteps(items),
     `${names.search}(session_id="${sid}", query="<words from the line>", role="all", context=1)`);
 }
 

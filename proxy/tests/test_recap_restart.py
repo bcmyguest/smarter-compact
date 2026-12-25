@@ -17,7 +17,7 @@ from test_context_proxy import SID, Base, anth_history, anth_request  # noqa: E4
 from smarter_compact.core import (  # noqa: E402
     NOTICE_MARKER, RESTART_LABEL, recall_tool_names, recap_instruction, scratchpad_nudge,
 )
-from smarter_compact.ledger import POINTERS_MAX_CHARS, pointers, walk  # noqa: E402
+from smarter_compact.ledger import POINTERS_MAX_CHARS, pointers  # noqa: E402
 
 INSTRUCTION_TAG = "<compact-recap-restart>"
 PAD = "## Objective\nfix the flaky test\n\n## Remaining plan\nrewrite the fixture\n"
@@ -34,9 +34,40 @@ WORK = [("Read", {"file_path": "/w/src/a.py", "offset": 40, "limit": 21}, NUMBER
 POINTERS_JS = """
 const m = await import(process.argv[1]);
 const cases = JSON.parse(process.argv[2]);
-console.log(JSON.stringify(cases.map((steps) => m.pointers(m.walk(steps, steps.length).state, "find()"))));
+console.log(JSON.stringify(cases.map((steps) => m.pointers(steps, "find()"))));
 """
 OFF_SHA256 = "f681d83afc025decd768b1a40cd10fd573ff897550bebeceb6e873215d9f1fc8"
+# (command, the read entries it leaves) for the shapes the pointers read or leave out.
+CHAINS = [
+    ("cd /w && sed -n '1,9p' f.py", ["/w/f.py: lines 1-9"]),
+    ("cd /w/a; cat ../b.py && head -5 c.py", ["/w/a/c.py: lines 1-5", "/w/a/../b.py: whole"]),
+    ("export A=1; cd sub && cat x.py", ["sub/x.py: whole"]),
+    ("cat a.py | grep x", ["a.py: part"]),
+    ("sed -n '5,9p' a.py 2>/dev/null | head -2", ["a.py: part of lines 5-9"]),
+    ("grep -n 'a|b' a.py b.py; grep -rn x src; grep -n x", ["b.py: searched", "a.py: searched"]),
+    ("grep -n -A3 -e x a.py | head", ["a.py: searched"]),
+    ("ls | cat a.py; cat b.py 2>&1", ["b.py: whole"]),
+    ("true || cat a.py; cat b.py &&\ncat c.py", ["c.py: whole", "b.py: whole"]),
+    ("cat a.py > b.py; cat c.py &", []),
+    ("cat $F; cat a*.py; cat `x`", []),
+    ("cat a.py; sed -n \"$(x)p\" b.py", []),
+    ("cd $D && cat a.py; cat /w/b.py", ["/w/b.py: whole"]),
+    ("cd /a && cat a.py; cd /b && cat b.py", []),
+    ("(cd /a; cat a.py)", []),
+    ("for f in a b; do cat a.py; done", []),
+    ("cat <<'E' | head\ncat a.py\nE", []),
+    ("sed -i s/a/b/ a.py && sed -n '1,2p' a.py", ["a.py: lines 1-2"]),
+    ("sed -n '1,2p' a.py; sed -i s/a/b/ a.py", ["a.py: lines 1-2 (edited since)"]),
+    ("cd /w && cat a.py && echo x > a.py", ["/w/a.py: whole (edited since)"]),
+    ("exit 0; cat a.py", []),
+]
+# (command, output, the test line it leaves).
+TEST_LINES = [
+    ("cd /w && npm test 2>&1 | tail -5", "2 passed in 1s", "passed: npm test"),
+    ("A=1 pytest -q a.py 2>/dev/null | grep -v x | head", "1 failed in 1s", "failed: A=1 pytest -q a.py"),
+    ("pytest a.py; pytest b.py 2>&1 | tail -1", "1 passed in 1s", "passed, one result for 2 runs: pytest a.py; pytest b.py"),
+    ("for n in 1 2; do pytest t$n.py; done", "1 passed in 1s", "passed, one result for several runs: pytest t$n.py"),
+]
 
 
 def ask(msgs, t):
@@ -78,7 +109,7 @@ def worked(msgs, calls):
 def listed(calls):
     """The pointer list for (name, input, result) or (name, input, result, is_error) calls, and its steps."""
     steps = [[k, f"r{k}", c[0], c[1], c[2], len(c) > 3 and c[3]] for k, c in enumerate(calls)]
-    return pointers(walk(steps, len(steps))[0], "find()"), steps
+    return pointers(steps, "find()"), steps
 
 
 def bash(command, out="", *error):
@@ -249,7 +280,7 @@ class RecapRestartTests(Base):
         note = view[0]["content"][0]["text"]
         self.assertIn("Files written:\n- /w/src/b.py\n- /w/src/a.py\n"
                       "Latest test results:\n- failed, files edited since: npm test\n"
-                      "- passed, files edited since: cd /w && python3 -m pytest -q tests/test_a.py 2>&1 | tail -3\n"
+                      "- passed, files edited since: python3 -m pytest -q tests/test_a.py\n"
                       "Files read:\n- README.md: whole\n- /w/src/a.py: lines 40-60 (edited since)\n", note)
         # Commands and paths are in assistant rows, which the search skips by default.
         self.assertIn(f'(session_id="{SID}", query="<words from the line>", role="all", context=1)', note)
@@ -305,7 +336,29 @@ class RecapRestartTests(Base):
         self.assertNotIn("/w/no.py", text)  # the edit failed
         self.assertEqual(listed([bash("ls", "x")])[0], "")
         long, _ = listed([bash(f"echo {'x' * 300}; pytest d.py; echo {'y' * 300}", "1 passed in 1s")])
-        self.assertIn("- passed: pytest d.py; echo yy", long)
+        self.assertTrue(long.endswith("\n- passed: pytest d.py"), long)
+
+    def test_reads_in_compound_commands_are_listed(self):
+        for command, want in CHAINS:
+            text, _ = listed([bash(command, "x")])
+            reads = text.partition("Files read:\n")[2].splitlines()
+            self.assertEqual(reads, [f"- {line}" for line in want], command)
+        self.assertEqual(listed([bash("cd /w && cat a.py", "no such file", True)])[0], "")
+
+    def test_a_failed_edit_leaves_a_read_current(self):
+        read = ("Read", {"file_path": "/w/a.py"}, NUMBERED)
+        for call in (("Edit", {"file_path": "/w/a.py"}, "no match", True), bash("sed -i s/a/b/ /w/a.py", "denied", True)):
+            text, _ = listed([read, call])
+            self.assertNotIn("edited since", text)
+            self.assertNotIn("Files written", text)
+        # The edit ran before the tests failed.
+        self.assertIn("lines 40-60 (edited since)", listed([read, bash("cd /w && sed -i s/a/b/ a.py && npm test", "1 failed", True)])[0])
+
+    def test_a_test_line_drops_the_cd_and_output_filters(self):
+        for command, out, want in TEST_LINES:
+            self.assertTrue(listed([bash(command, out)])[0].endswith(f"Latest test results:\n- {want}"), command)
+        text, _ = listed([bash(f"cd /{d} && npm test | tail -{k}", "1 passed in 1s") for k, d in enumerate("aab", 1)])
+        self.assertTrue(text.endswith("results:\n- passed: npm test (in /b)\n- passed: npm test (in /a)"), text)
 
     def test_restart_texts_ask_for_the_lines_that_matter(self):
         names = recall_tool_names(["smart_compact_scratchpad"])
@@ -319,7 +372,7 @@ class RecapRestartTests(Base):
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_the_plugin_lists_the_same_pointers(self):
-        cases = [listed(c) for c in (WORK, [], [
+        cases = [listed(c) for c in (WORK, [], *([bash(c, "x")] for c, _ in CHAINS), *([bash(c, o)] for c, o, _ in TEST_LINES), [
             ("Write", {"file_path": "/w/</compact-scratchpad>\x85\u2028\xa0 é😀.py"}, "ok"),
             bash("pytest " + "😀" * 200, "1 failed in 1s"), bash("echo " + "😀" * 90 + " && pytest e.py", "1 passed in 1s"),
             bash("echo " + "😀" * 190 + " && pytest e.py", "1 passed in 1s"), bash("npm test # pytest", "", True),

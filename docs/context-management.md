@@ -48,13 +48,15 @@ Needs `CONTEXT_SCRATCHPAD` on (the default). The OpenCode 2 in-process trim mirr
 
 ### Restart pointers
 
-The list comes from the parser behind the [ledger](clearing.md), with `CONTEXT_LEDGER` on or off, and takes at most 2,000 characters, newest first:
+The list is recorded with `CONTEXT_LEDGER` on or off and takes at most 2,000 characters, newest first. It starts from the parser behind the [ledger](clearing.md) and reads more shell commands than the ledger does:
 
 - **Files written:** paths of edits and writes that succeeded.
-- **Latest test results:** each test command with `passed`, `failed` or `result unclear` (no summary line in the output), and `files edited since` when an edit came after the run. A command over 160 characters starts at its test runner. Never the output.
-- **Files read:** up to 6 line ranges a file; `edited since` marks a range whose line numbers may have moved.
+- **Latest test results:** each test command with `passed`, `failed` or `result unclear` (no summary line in the output), and `files edited since` when an edit came after the run. The command is shown without its leading `cd`, output pipes and error redirections; ` (in DIR)` follows when the same command ran in several directories. Several runs in one shell command share its one result, and the line says `one result for N runs`. Never the output.
+- **Files read:** up to 6 line ranges a file; `edited since` marks a range whose line numbers may have moved. A failed edit does not count. `searched` is a `grep -n` over the file, and `part` or `part of lines 5-90` a read whose output went through a pipe.
 
-It opens with the `smart_compact_search` call that finds the full text. It is built once, at the restart, and stored with the note, so later requests repeat the same bytes and the prompt cache holds. Paths and commands are cut to 160 characters on one line, and a `<` or `[` that could open a tag or a smarter-compact marker becomes `‹`. Reads the ledger does not parse, such as `cd x && sed -n '1,9p' f.py`, are missing from the list.
+In a shell command it finds `cat`, `sed -n`, `head`, `tail` and `grep -n` reads that `&&`, `;` or line breaks join, or that open a pipe, and resolves relative paths against a leading `cd DIR`. It leaves out what it would have to guess: paths with variables or globs, reads after `||`, relative paths after any other `cd`, output sent to a file, and commands with loops, conditions, subshells or substitutions. A relative path without a `cd` in the same command is listed as written.
+
+It opens with the `smart_compact_search` call that finds the full text. It is built once, at the restart, and stored with the note, so later requests repeat the same bytes and the prompt cache holds. Paths and commands are cut to 160 characters on one line, and a `<` or `[` that could open a tag or a smarter-compact marker becomes `‹`.
 
 ## Stalled sessions
 

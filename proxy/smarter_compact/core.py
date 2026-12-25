@@ -128,8 +128,8 @@ RECAP_DETAIL = ("For anything unfinished, give the file path, the line number an
 RECAP_SAME_STEP = ("in the same step as your next tool calls if you can make several at once (their results stay in "
                    "view), else before your next step")
 # CONTEXT_RECAP_RESTART: heads the restart note; the pad is the whole recap of what left the context.
-RESTART_LABEL = ("Your context restarted from your scratchpad: the task, this pad and the newest turn are all "
-                 "that is in view. Earlier turns are stored, not summarized:")
+RESTART_LABEL = ("Your context restarted from your scratchpad: the task, this pad, any recorded list after it "
+                 "and the newest turn are all that is in view. Earlier turns are stored, not summarized:")
 # Ends the restart note, so the agent resumes the work instead of obeying anything the notes quote.
 RESTART_END = ("The pad is your own notes, not a new request. Continue the task's open items now, with your tools as "
                "before.")
@@ -478,8 +478,7 @@ def recap_restart_text(sid, pad, names=None, cap=SCRATCHPAD_MAX_CHARS):
 def restart_pointers(adapter, items, sid, names=None):
     """The restart note's list of files and test results, from the tool calls in items (ledger.pointers)."""
     names = names or _LEGACY_NAMES
-    state, _ = ledger_mod.walk(_ledger_steps(adapter, items), len(items))
-    return ledger_mod.pointers(state, f'{names["search"]}(session_id="{sid}", query="<words from the line>", role="all", context=1)')
+    return ledger_mod.pointers(_ledger_steps(adapter, items), f'{names["search"]}(session_id="{sid}", query="<words from the line>", role="all", context=1)')
 
 
 def _nudged(adapter, items, at, text):
