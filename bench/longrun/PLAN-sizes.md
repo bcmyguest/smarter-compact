@@ -24,3 +24,13 @@ total and no session ends early with work left. Anything else is reported and st
 
 **Limits.** One model, one kind of task, one session per setting and seed: a difference of a few tickets is noise.
 Native on seeds 6–9 was graded before this plan was written (36, 10, 36 and 38 tickets fixed; $0.05–0.17).
+
+## Changes after seed 1 (2026-12-25)
+
+- Seed 1 ran on build `f2b0d9c`, which still had the unproven notes section, dropped since. Later seeds run without it
+  (`97fcfa2`). Settings compared on one seed share that code.
+- `restart12` never restarted on seed 1: the agent refused all four requests for its notes because they came joined to a
+  hook's output and nothing had introduced them. Its seed 1 result therefore measures a plain trim at about 50K, not a
+  restart. The request is being fixed; both restart settings run again on every seed, seed 1 included, with the fixed
+  build. The first seed 1 results stay in the table, marked, and do not count towards the choice.
+- The other three settings do not use that code and go ahead on seeds 2, 3 and 5.
