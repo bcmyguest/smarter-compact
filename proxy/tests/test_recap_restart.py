@@ -7,6 +7,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -61,6 +62,11 @@ CHAINS = [
     ("sed -n '1,2p' a.py; sed -i s/a/b/ a.py", ["a.py: lines 1-2 (edited since)"]),
     ("cd /w && cat a.py && echo x > a.py", ["/w/a.py: whole (edited since)"]),
     ("exit 0; cat a.py", []),
+    ("grep -q X f && sed -n 1,80p a.py; echo done", []),
+    ("test -f a.py && cat a.py || true", []),
+    ("test -f a.py && cat a.py && make &", []),
+    ("test -f a.py && cat a.py\nls", []),
+    ("test -f a.py && cat a.py | head && ls", ["a.py: part"]),
 ]
 # (command, output, the test line it leaves).
 TEST_LINES = [
@@ -68,7 +74,12 @@ TEST_LINES = [
     ("A=1 pytest -q a.py 2>/dev/null | grep -v x | head", "1 failed in 1s", "failed: A=1 pytest -q a.py"),
     ("pytest a.py; pytest b.py 2>&1 | tail -1", "1 passed in 1s", "passed, one result for 2 runs: pytest a.py; pytest b.py"),
     ("for n in 1 2; do pytest t$n.py; done", "1 passed in 1s", "passed, one result for several runs: pytest t$n.py"),
+    ('cd "$PKG" && pytest -q', "5 passed in 1s", "passed: pytest -q (directory unknown)"),
+    ("(cd a && pytest -q 2>&1)", "5 passed in 1s", "passed: pytest -q (directory unknown)"),
+    ("(cd a && pytest -q) 2>&1 | tail -1", "5 passed in 1s", "passed: pytest -q (directory unknown)"),
 ]
+# Commands whose results, in this order, may not replace each other.
+APART = [("pytest -q", "1 failed, 3 passed in 1s"), ('cd "$PKG" && pytest -q', "5 passed in 1s")]
 
 
 def ask(msgs, t):
@@ -358,8 +369,21 @@ class RecapRestartTests(Base):
     def test_a_test_line_drops_the_cd_and_output_filters(self):
         for command, out, want in TEST_LINES:
             self.assertTrue(listed([bash(command, out)])[0].endswith(f"Latest test results:\n- {want}"), command)
+        for calls in (APART, APART[::-1]):
+            text, _ = listed([bash(*c) for c in calls])
+            self.assertEqual(set(text.split("results:\n")[1].split("\n")),
+                             {"- failed: pytest -q", "- passed: pytest -q (directory unknown)"})
         text, _ = listed([bash(f"cd /{d} && npm test | tail -{k}", "1 passed in 1s") for k, d in enumerate("aab", 1)])
         self.assertTrue(text.endswith("results:\n- passed: npm test (in /b)\n- passed: npm test (in /a)"), text)
+
+    def test_a_write_under_an_unknown_directory_is_marked(self):
+        text, _ = listed([bash('cd "$D" && echo x > out.txt'), bash('cd "$D" && echo x > /w/b.txt')])
+        self.assertTrue(text.endswith("Files written:\n- /w/b.txt\n- out.txt (directory unknown)"), text)
+
+    def test_a_long_run_of_spaces_in_a_test_command_is_quick(self):
+        start = time.monotonic()
+        listed([bash(f"pytest {' ' * 200000}x", "1 passed in 1s")])
+        self.assertLess(time.monotonic() - start, 2)
 
     def test_the_pad_cap_is_larger_with_the_restart_on(self):
         for env, want in (({}, 2500), ({"CONTEXT_RECAP_RESTART": "1"}, 6000), ({"CONTEXT_RECAP_RESTART": ""}, 2500),
@@ -387,7 +411,8 @@ class RecapRestartTests(Base):
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_the_plugin_lists_the_same_pointers(self):
-        cases = [listed(c) for c in (WORK, [], *([bash(c, "x")] for c, _ in CHAINS), *([bash(c, o)] for c, o, _ in TEST_LINES), [
+        cases = [listed(c) for c in (WORK, [], *([bash(c, "x")] for c, _ in CHAINS), *([bash(c, o)] for c, o, _ in TEST_LINES),
+                                     [bash(*c) for c in APART], [bash('cd "$D" && echo x > out.txt')], [
             ("Write", {"file_path": "/w/</compact-scratchpad>\x85\u2028\xa0 é😀.py"}, "ok"),
             bash("pytest " + "😀" * 200, "1 failed in 1s"), bash("echo " + "😀" * 90 + " && pytest e.py", "1 passed in 1s"),
             bash("echo " + "😀" * 190 + " && pytest e.py", "1 passed in 1s"), bash("npm test # pytest", "", True),

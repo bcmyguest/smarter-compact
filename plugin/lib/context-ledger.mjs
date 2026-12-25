@@ -87,7 +87,8 @@ const BLOCK_WORDS = new Set(["for", "while", "until", "if", "then", "elif", "els
 const LEAD_WORDS_RE = /^(?:do|then|else|elif|if|while|until|time|!|\{)[ \t]+/;
 const CD_RE = /(?:^|[ \t({])(?:cd|pushd|popd)(?=[ \t)]|$)/;
 const GREP_FLAGS_RE = /^-[EFGHPhinosvwx]*(?:[ABCm][0-9]+|[ABCem])?$/;
-const QUIET_RE = /[ \t]*2>[ \t]*(?:&1|\/dev\/null)$/;
+const QUIET_RE = /(?:(?<![0-9])2>[ \t]*(?:&1|\/dev\/null)|\))$/;
+const UNKNOWN_DIR = " (directory unknown)";
 const SHELL_META = "|;&><`$\n";
 // evict.py read_only.
 const READ_ONLY_COMMANDS = new Set(["cat", "head", "tail", "less", "more", "wc", "ls", "find", "tree", "stat", "file",
@@ -727,7 +728,8 @@ function grepFiles(w) {
 function chainedReads(parts, folder) {
   const out = [];
   let skip = false;
-  for (const [op, command, after] of parts) {
+  const lost = parts.findLastIndex(([op, , after]) => [";", "&", "||"].includes(op) || after === "&");
+  for (const [k, [op, command, after]] of parts.entries()) {
     const parsed = argv(command);
     if (!parsed || command.includes("$(") || command.includes("`") || !["", ";", "&", "&&", "||", "|", "|&"].includes(op)) return [];
     const [w, targets, shown] = parsed;
@@ -739,7 +741,7 @@ function chainedReads(parts, folder) {
       const path = inDir(normPath(target), folder);
       for (const read of out) read[2] ||= read[0] === path;
     }
-    if (skip || !shown || PIPES.has(op) || after === "&") continue;
+    if (skip || !shown || PIPES.has(op) || after === "&" || (op === "&&" && k <= lost)) continue;
     for (const [raw, lo, hi, kind] of [...argvReads(w), ...grepFiles(w).map((f) => [normPath(f), null, null, "grep"])]) {
       const path = plausible(raw) ? inDir(raw, folder) : null;
       if (path === null) continue;
@@ -767,9 +769,11 @@ function testRuns(parts) {
     if (!found || NO_RUNNERS.has(name)) continue;
     if (command.slice(0, found.index + 1).includes("(") || cpLen(command) > POINTER_MAX_CHARS) {
       command = command.slice(found.index).replace(/^[ \t\n;&|(/]+/, "");
-      while (command.endsWith(")")) command = command.slice(0, -1);
     }
-    for (let m; (m = QUIET_RE.exec(command));) command = command.slice(0, m.index);
+    command = strip(command, " \t");
+    for (let m; (m = QUIET_RE.exec(command)) && (m[0] !== ")" || command.split(")").length > command.split("(").length);) {
+      command = strip(command.slice(0, m.index), " \t");
+    }
     runs.push(command);
     loop ||= depth > 0;
   }
@@ -791,7 +795,7 @@ function recorded(steps) {
     // A failed edit wrote nothing; a failed chain or redirection may have.
     if (!isError || parts.length > 1 || shell.includes(">")) {
       for (const [, target] of found.filter((e) => e[0] === "edit")) {
-        const path = inDir(target, folder) || target;
+        const path = inDir(target, folder) || target + UNKNOWN_DIR;
         const n = (written.get(path) ?? 0) + 1;
         written.delete(path);
         written.set(path, n);
@@ -811,7 +815,7 @@ function recorded(steps) {
     if (commands.length) {
       const several = loop ? "several" : commands.length;
       const command = [...new Set(commands)].join("; ");
-      const key = JSON.stringify([folder || "", command]);
+      const key = JSON.stringify([folder, command]);
       runs.delete(key);
       runs.set(key, { folder, command, shared: several !== 1 ? `, one result for ${several} runs` : "", verdict: verdict(text, isError),
         at: sumOf(written.values()) });
@@ -826,7 +830,7 @@ export function pointers(steps, search) {
   const edits = sumOf(files.values());
   const written = [...files.keys()].reverse().map((p) => `- ${oneLine(p)}`);
   const tests = [...runs].reverse().map(({ folder, command, shared, verdict: result, at }) => {
-    const where = folder && runs.filter((r) => r.command === command).length > 1 ? ` (in ${oneLine(folder)})` : "";
+    const where = folder === null ? UNKNOWN_DIR : folder && runs.filter((r) => r.command === command).length > 1 ? ` (in ${oneLine(folder)})` : "";
     return `- ${result}${shared}${at < edits ? ", files edited since" : ""}: ${oneLine(command)}${where}`;
   });
   const reads = [...ranges].reverse().map(([path, labels]) => {

@@ -66,7 +66,8 @@ _LEAD_WORDS_RE = re.compile(r"^(?:do|then|else|elif|if|while|until|time|!|\{)[ \
 _NO_RUNNERS = READ_ONLY_COMMANDS | {"echo", "printf", "cd", "git", "sed", "export", "pip", "pkill", "for", "sleep"}
 _CD_RE = re.compile(r"(?:^|[ \t({])(?:cd|pushd|popd)(?=[ \t)]|$)")
 _GREP_FLAGS_RE = re.compile(r"^-[EFGHPhinosvwx]*(?:[ABCm][0-9]+|[ABCem])?$")
-_QUIET_RE = re.compile(r"[ \t]*2>[ \t]*(?:&1|/dev/null)$")
+_QUIET_RE = re.compile(r"(?:(?<![0-9])2>[ \t]*(?:&1|/dev/null)|\))$")
+_UNKNOWN_DIR = " (directory unknown)"
 
 
 def norm_path(path):
@@ -517,9 +518,11 @@ def _grep_files(words):
 
 def _chained_reads(parts, folder):
     """[(path, label, written later in the command)] the files a shell command's simple commands (_simple_commands)
-    print; [] when it has a loop, condition, subshell or substitution. A read after || may not have run."""
+    print; [] when it has a loop, condition, subshell or substitution. A read after || may not have run, nor one after
+    && whose chain's exit status is lost."""
     out, skip = [], False
-    for op, command, after in parts:
+    lost = max((k for k, (op, _, after) in enumerate(parts) if op in (";", "&", "||") or after == "&"), default=-1)
+    for k, (op, command, after) in enumerate(parts):
         argv = _argv(command)
         if argv is None or "$(" in command or "`" in command or op not in ("", ";", "&", "&&", "||", "|", "|&"):
             return []
@@ -534,7 +537,7 @@ def _chained_reads(parts, folder):
             skip = True
         for path in targets + _argv_writes(words):
             out = [(p, label, late or p == _in_dir(norm_path(path), folder)) for p, label, late in out]
-        if skip or not shown or op in ("|", "|&") or after == "&":
+        if skip or not shown or op in ("|", "|&") or after == "&" or op == "&&" and k <= lost:
             continue
         found = _argv_reads(words) + [(norm_path(f), None, None, "grep") for f in _grep_files(words)]
         for path, lo, hi, kind in found:
@@ -562,9 +565,10 @@ def _test_runs(parts):
         if not found or words[0] in _NO_RUNNERS:
             continue
         if "(" in command[:found.start() + 1] or len(command) > POINTER_MAX_CHARS:
-            command = command[found.start():].lstrip(" \t\n;&|(/").rstrip(")")
-        while m := _QUIET_RE.search(command):
-            command = command[:m.start()]
+            command = command[found.start():].lstrip(" \t\n;&|(/")
+        command = command.rstrip(" \t")
+        while (m := _QUIET_RE.search(command)) and (m.group() != ")" or command.count(")") > command.count("(")):
+            command = command[:m.start()].rstrip(" \t")
         runs.append(command)
         loop = loop or depth > 0
     return runs, loop
@@ -572,7 +576,7 @@ def _test_runs(parts):
 
 def _recorded(steps):
     """What the restart note lists, from the steps walk takes, each latest last: {"written": {path: writes}, "reads":
-    {path: {label: writes of path before it}}, "runs": {(folder, commands): (prefix, verdict, writes before it)}}. Only
+    {path: {label: writes of path before it}}, "runs": {(folder or None, commands): (prefix, verdict, writes before it)}}. Only
     the note uses it, so its wider reading of shell commands leaves CONTEXT_LEDGER's block alone."""
     written, reads, runs = {}, {}, {}
     for _, _, name, args, text, is_error in steps:
@@ -583,7 +587,7 @@ def _recorded(steps):
         folder = _cd_dir(parts)
         # A failed edit wrote nothing; a failed chain or redirection may have.
         if not is_error or len(parts) > 1 or ">" in shell:
-            for path in (_in_dir(e[1], folder) or e[1] for e in found if e[0] == "edit"):
+            for path in (_in_dir(e[1], folder) or e[1] + _UNKNOWN_DIR for e in found if e[0] == "edit"):
                 written[path] = written.pop(path, 0) + 1
         seen = [(path, _range_label(*(_shown_range(text, lo, hi) if kind in READ_TOOLS else (lo, hi)), kind), False)
                 for _, path, lo, hi, kind in (e for e in found if e[0] == "read")] or _chained_reads(parts, folder)
@@ -594,7 +598,7 @@ def _recorded(steps):
         commands, loop = _test_runs(parts) if any(e[0] == "test" for e in found) else ([], False)
         if commands:
             several = "several" if loop else len(commands)
-            key = (folder or "", "; ".join(dict.fromkeys(commands)))
+            key = (folder, "; ".join(dict.fromkeys(commands)))
             runs.pop(key, None)
             runs[key] = (f", one result for {several} runs" if several != 1 else "", _verdict(text, is_error),
                          sum(written.values()))
@@ -612,7 +616,7 @@ def pointers(steps, search):
     tests = []
     for (folder, command), (shared, verdict, at) in reversed(state["runs"].items()):
         since = ", files edited since" if at < edits else ""
-        where = f" (in {_one_line(folder)})" if folder and commands.count(command) > 1 else ""
+        where = _UNKNOWN_DIR if folder is None else f" (in {_one_line(folder)})" if folder and commands.count(command) > 1 else ""
         tests.append(f"- {verdict}{shared}{since}: {_one_line(command)}{where}")
     reads = []
     for path, labels in reversed(state["reads"].items()):
