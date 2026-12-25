@@ -165,6 +165,28 @@ class LongNotesTests(Base):
         self.assertNotIn(RECAP_TAG, json.dumps(views[-1]))
         self.assertIn("smart_compact_search", json.dumps(views[-1]))
 
+    def test_the_restart_waits_out_a_tool_load_and_two_refused_writes(self):
+        self.pad("## Objective\nold")  # a refused write leaves this file as it was
+        msgs, _ = self.grow([TASK], lambda v: RECAP_TAG in json.dumps(v), self.recap)
+        for k in (100, 101, 102):
+            msgs = [*msgs, *step(k, 500)]
+            self.recap(msgs)
+            self.assertEqual((len(self.events("recap_restart")), len(self.events("trim"))), (0, 0))
+        self.pad(LONG_PAD)
+        self.recap([*msgs, *step(103, 500)])
+        self.assertEqual((len(self.events("recap_restart")), len(self.events("trim"))), (1, 0))
+
+    def test_a_restart_shows_a_long_section_whole(self):
+        # The four sizes a Haiku session was refused at this cap.
+        for heading, size in (("Verification", 2347), ("Changes", 2809), ("Facts and decisions", 3454), ("Objective", 2775)):
+            shutil.rmtree(self.ctx, ignore_errors=True)
+            msgs, _ = self.grow([TASK], lambda v: RECAP_TAG in json.dumps(v), self.recap)
+            pad = f"## {heading}\n" + "x" * size
+            self.pad(pad)
+            view = self.recap([*msgs, *step(100, 500)])
+            self.assertEqual(len(self.events("recap_restart")), 1)
+            self.assertIn(json.dumps(pad)[1:-1], json.dumps(view))
+
     def test_growth_past_the_bound_trims_at_once(self):
         msgs, _ = self.grow([{"role": "user", "content": "THE TASK"}], lambda v: RECAP_TAG in json.dumps(v), self.recap)
         view = self.recap([*msgs, *step(100, 60000)])

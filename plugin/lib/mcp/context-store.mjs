@@ -221,8 +221,9 @@ export const CONTEXT_STORE_MCP_TOOLS = [
 
 export const CONTEXT_STORE_TOOL_NAMES = new Set(CONTEXT_STORE_MCP_TOOLS.map((t) => t.name));
 
-/** Each section's cap under a pad cap of max characters: the default caps in proportion, headings left out. */
+/** Each section's cap under a pad cap of max characters: the default caps in proportion, headings left out; null above the default, where only the total counts. */
 function sectionCaps(max) {
+  if (max > SCRATCHPAD_MAX_CHARS) return null;
   const room = max - (SCRATCHPAD_MAX_CHARS - SCRATCHPAD_SECTION_SUM);
   return Object.fromEntries(Object.entries(SCRATCHPAD_SECTION_MAX)
     .map(([key, cap]) => [key, Math.floor((cap * room) / SCRATCHPAD_SECTION_SUM)]));
@@ -240,8 +241,9 @@ const scratchpadTool = (max, caps = sectionCaps(max)) => ({
     + "omitted one keeps its value, an empty string clears it); create replaces the whole pad with file_text or "
     + "with the sections you pass; view returns numbered lines; str_replace needs old_str to occur exactly once; "
     + "insert adds insert_text after line insert_line (0 = top). At most "
-    + `${max} characters in all; per section: `
-    + SCRATCHPAD_SECTIONS.map((key) => `${key} ${caps[key]}`).join(", ") + ".",
+    + `${max} characters in all${caps
+      ? `; per section: ${SCRATCHPAD_SECTIONS.map((key) => `${key} ${caps[key]}`).join(", ")}`
+      : ", headings included; a section may use the room the others leave"}.`,
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   inputSchema: {
     type: "object",
@@ -251,7 +253,7 @@ const scratchpadTool = (max, caps = sectionCaps(max)) => ({
       file_text: { type: "string", description: "create: the pad's full text; free text without section headings reads as the facts section" },
       ...Object.fromEntries(SCRATCHPAD_SECTIONS.map((key) => [key, {
         type: "string",
-        description: `${key}: ${SCRATCHPAD_GLOSS[key]}; at most ${caps[key]} characters`,
+        description: `${key}: ${SCRATCHPAD_GLOSS[key]}${caps ? `; at most ${caps[key]} characters` : ""}`,
       }])),
       old_str: { type: "string", description: "str_replace: text that occurs exactly once in the pad" },
       new_str: { type: "string", description: "str_replace: its replacement (default empty)" },
@@ -843,14 +845,14 @@ function renderPad(sections) {
     .join("\n\n");
 }
 
-/** The section fields an argument set carries, each trimmed and within its cap; an omitted key is absent, "" clears. */
+/** The section fields an argument set carries, each trimmed and within its cap (caps null: none); an omitted key is absent, "" clears. */
 function sectionUpdates(args, command, caps) {
   const out = {};
   for (const key of SCRATCHPAD_SECTIONS) {
     if (args[key] === undefined) continue;
     if (typeof args[key] !== "string") throw new Error(`${command} needs ${key} (a string)`);
     const body = args[key].trim();
-    if (body.length > caps[key]) {
+    if (caps && body.length > caps[key]) {
       throw new Error(`${key} would be ${body.length} characters, over its ${caps[key]} cap; unchanged`);
     }
     out[key] = body;

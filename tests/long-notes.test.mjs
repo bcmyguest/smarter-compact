@@ -189,8 +189,8 @@ test("a long pad rides ordinary trims whole", withHome(async (home) => {
   assert.deepEqual(events(home, "trim").map((e) => e.scratchpad_chars), [LONG_PAD.length]);
 }));
 
-test("the MCP server scales the section caps and a pad full in every section fits", withHome(async (home) => {
-  for (const cap of [500, 2500, 12000, 50000]) {
+test("up to the default the MCP server scales the section caps and a pad full in every section fits", withHome(async (home) => {
+  for (const cap of [500, 2499, 2500]) {
     const env = { HOME: home, SMARTER_COMPACT_STATE_DIR: home, CONTEXT_SCRATCHPAD_MAX_CHARS: String(cap) };
     const tool = contextStoreTools(env).at(-1);
     assert.match(tool.description, new RegExp(`At most ${cap} characters in all`));
@@ -208,6 +208,56 @@ test("the MCP server scales the section caps and a pad full in every section fit
   for (const raw of [undefined, "", "499", "50001", "12k"]) {
     assert.deepEqual(contextStoreTools({ CONTEXT_SCRATCHPAD_MAX_CHARS: raw }).at(-1), SCRATCHPAD_MCP_TOOL);
   }
+}));
+
+test("a raised cap limits only the whole pad, not a section", withHome(async (home) => {
+  const env = { HOME: home, SMARTER_COMPACT_STATE_DIR: home, CONTEXT_SCRATCHPAD_MAX_CHARS: "12000" };
+  const call = (args) => callContextStoreTool("smart_compact_scratchpad", { session_id: SID, ...args }, { env });
+  const file = path.join(home, "context", "scratchpad", `${SID}.md`);
+  const others = { objective: "goal", remaining_plan: "next" };
+  // The four sizes a Haiku session was refused at this cap.
+  for (const [key, size] of [["verification", 2347], ["changes", 2809], ["facts", 3454], ["objective", 2775]]) {
+    for (const command of ["create", "update"]) {
+      const { chars } = await call({ command, ...others, [key]: "x".repeat(size) });
+      const pad = fs.readFileSync(file, "utf8");
+      assert.equal(chars, pad.length);
+      assert.ok(pad.includes("x".repeat(size)));
+      assert.equal(sessionPadText(env, SID), pad); // the compaction hook reads it back whole
+    }
+  }
+  const heading = "## Facts and decisions\n".length;
+  assert.equal((await call({ command: "create", facts: "y".repeat(12000 - heading) })).chars, 12000);
+  await assert.rejects(async () => call({ command: "create", facts: "z".repeat(12001 - heading) }),
+    /the pad would be 12001 characters, over the 12000 cap \(now 12000\); unchanged/);
+  await assert.rejects(async () => call({ command: "update", objective: "o" }), /over the 12000 cap/);
+  assert.match(fs.readFileSync(file, "utf8"), /\ny+$/);
+}));
+
+test("only a raised cap's tool texts drop the section caps", () => {
+  const texts = (cap) => {
+    const tool = contextStoreTools({ CONTEXT_SCRATCHPAD_MAX_CHARS: cap }).at(-1);
+    return [tool.description, ...SCRATCHPAD_SECTIONS.map((key) => tool.inputSchema.properties[key].description)];
+  };
+  const [described, ...fields] = texts("2501");
+  assert.match(described, /At most 2501 characters in all, headings included; a section may use the room the others leave\.$/);
+  for (const field of fields) assert.doesNotMatch(field, /at most/);
+  assert.match(texts("2500")[0],
+    /At most 2500 characters in all; per section: objective 300, facts 600, changes 400, verification 400, dead_ends 300, remaining_plan 350\.$/);
+});
+
+test("the restart waits out a tool load and two refused pad writes, and shows a long section whole", withHome(async (home) => {
+  writePad(home, "## Objective\nold"); // a refused write leaves this file as it was
+  let [msgs] = await grow(home, [TASK], RECAP, asked);
+  for (const k of [100, 101, 102]) {
+    msgs = [...msgs, ...step(k, 500)];
+    await send(home, msgs, RECAP);
+    assert.deepEqual([events(home, "recap_restart").length, events(home, "trim").length], [0, 0]);
+  }
+  const pad = `## Facts and decisions\n${"f".repeat(3454)}`;
+  writePad(home, pad);
+  const view = await send(home, [...msgs, ...step(103, 500)], RECAP);
+  assert.deepEqual([events(home, "recap_restart").length, events(home, "trim").length], [1, 0]);
+  assert.ok(has(view, pad));
 }));
 
 test("the notice goes on once, only for the requests that are on and an offered tool", () => {

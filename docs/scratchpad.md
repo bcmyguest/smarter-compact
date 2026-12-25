@@ -40,7 +40,7 @@ With `CONTEXT_RECAP_RESTART=1` the `CONTEXT_SCRATCHPAD_NUDGE_AT` nudge is off: t
 | `str_replace` | `old_str`, `new_str` | Replaces `old_str`, which must occur exactly once |
 | `insert` | `insert_line`, `insert_text` | Inserts after line `insert_line` (`0` = top) |
 
-The pad holds six sections, the same names and order as ai-collab's session pad ([lib/pad.ts](https://github.com/bcmyguest/ai-collab/blob/main/lib/pad.ts)), so the two share one format (ai-collab's `plan` is `remaining_plan` here, and its runner-owned `constraints` section has no counterpart). Each section holds what the nudge lists, under its cap:
+The pad holds six sections, the same names and order as ai-collab's session pad ([lib/pad.ts](https://github.com/bcmyguest/ai-collab/blob/main/lib/pad.ts)), so the two share one format (ai-collab's `plan` is `remaining_plan` here, and its runner-owned `constraints` section has no counterpart). Each section holds what the nudge lists, under its cap at the default total:
 
 | Section | Holds | Cap |
 | --- | --- | --- |
@@ -51,7 +51,7 @@ The pad holds six sections, the same names and order as ai-collab's session pad 
 | `dead_ends` | approaches that failed and why | 300 |
 | `remaining_plan` | the next steps | 350 |
 
-The file is the sections rendered as markdown: `## Objective`, `## Facts and decisions`, `## Changes`, `## Verification`, `## Dead ends`, `## Remaining plan`, in that order, empty sections omitted, sections separated by a blank line. The total cap is 2,500 characters: the section caps sum to 2,350, and the headings and blank lines add 104, so a pad full in every section fits. `CONTEXT_SCRATCHPAD_MAX_CHARS=N` (500 to 50,000) sets another total, and each section cap becomes `floor(cap × (N − 150) / 2350)`; the MCP server and the proxy (or plugin) each read it from their own environment, so set it for both. An edit whose result would exceed a section cap or the total fails with the sizes and the caps, and leaves the file unchanged. Writes are atomic (temp file and rename). The file is `<store root>/scratchpad/<sid>.md` ([context store](context-store.md#location)).
+The file is the sections rendered as markdown: `## Objective`, `## Facts and decisions`, `## Changes`, `## Verification`, `## Dead ends`, `## Remaining plan`, in that order, empty sections omitted, sections separated by a blank line. The total cap is 2,500 characters: the section caps sum to 2,350, and the headings and blank lines add 104, so a pad full in every section fits. `CONTEXT_SCRATCHPAD_MAX_CHARS=N` (500 to 50,000) sets another total. Below the default each section cap becomes `floor(cap × (N − 150) / 2350)`; above it the sections have no caps of their own, so one may use the room the others leave, and the tool description says so. The MCP server and the proxy (or plugin) each read it from their own environment, so set it for both. An edit whose result would exceed a section cap or the total fails with the sizes and the caps, and leaves the file unchanged. Writes are atomic (temp file and rename). The file is `<store root>/scratchpad/<sid>.md` ([context store](context-store.md#location)).
 
 Free text still works and old pads lose nothing. `create`'s `file_text` stores the text as given; a pad with no `## ` headings reads as the `facts` section — facts is the catch-all bucket — and an unknown heading keeps its line and its lines, filed under facts (`## Unproven`, a section of earlier versions, is one). The next `update` re-renders the whole pad under the section headings.
 
