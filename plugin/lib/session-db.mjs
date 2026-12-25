@@ -57,6 +57,8 @@ export const MIGRATIONS = [
 export const EVENT_COLUMNS = ["at", "kind", "version", "location", "error", "tokens_before", "tokens_after", "dropped", "model",
   "thread_root", "trimmed", "input_tokens", "cache_read_tokens", "cache_creation_tokens", "output_tokens", "breakpoints",
   "breakpoint_at", "applied_edits", "scratchpad_chars", "cache_creation_1h_tokens", "cache_creation_5m_tokens"];
+/** Calls to the store's own tools keep their message but get no `lines` rows: a count would count its own query. Same as sessiondb.py. */
+export const OWN_TOOL_RE = /(?:^|[^a-z0-9])(?:smart_compact_[a-z]+|context_status)$/;
 export const DB_SUFFIX = ".db";
 export const BUSY_TIMEOUT_MS = 1000;
 export const DEFAULT_TTL_DAYS = 30;
@@ -254,7 +256,7 @@ export class SessionDB {
         let seq;
         if (res.changes === 1) {
           seq = Number(res.lastInsertRowid);
-          r.text.split("\n").forEach((line, k) => insertLine.run(seq, k + 1, r.role, line));
+          if (!OWN_TOOL_RE.test(r.name ?? "")) r.text.split("\n").forEach((line, k) => insertLine.run(seq, k + 1, r.role, line));
           this.add(seq, r.thread, keys[i].ck);
           this.lastSeq = seq;
           flags.set(seq, 1);

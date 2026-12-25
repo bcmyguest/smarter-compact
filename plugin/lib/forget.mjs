@@ -10,7 +10,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { connect, contentKey, DB_SUFFIX } from "./session-db.mjs";
+import { connect, contentKey, DB_SUFFIX, OWN_TOOL_RE } from "./session-db.mjs";
 
 export const FORGOTTEN = "[forgotten]";
 export const FORGET_MIN_CHARS = 4;
@@ -47,7 +47,7 @@ export function forgetInSession(file, text, { at = nowIso() } = {}) {
         // Rebuild the row's lines: the string may span several of them.
         for (const l of lines.all(r.seq)) lineFtsDelete.run(l.id, l.text);
         lineDelete.run(r.seq);
-        next.split("\n").forEach((line, k) => lineInsert.run(r.seq, k + 1, r.role, line));
+        if (!OWN_TOOL_RE.test(r.name ?? "")) next.split("\n").forEach((line, k) => lineInsert.run(r.seq, k + 1, r.role, line));
         // Re-embedded from the redacted text by the next background run.
         vectors.run(r.seq);
         changed++;

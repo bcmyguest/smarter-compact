@@ -66,6 +66,8 @@ FILE_MODE = 0o600
 DIR_MODE = 0o700
 BUSY_TIMEOUT_MS = 1000
 MAX_OPEN = 16
+# Calls to the store's own tools keep their message but get no `lines` rows: a count would count its own query. Same as session-db.mjs.
+OWN_TOOL_RE = re.compile(r"(?:^|[^a-z0-9])(smart_compact_[a-z]+|context_status)$")
 _BLOB_REF_RE = re.compile(r"^\[blob:([0-9a-f]{16})\]")
 _open = OrderedDict()
 _open_guard = threading.Lock()
@@ -250,8 +252,9 @@ class SessionDB:
                     (r["fingerprint"], r["thread"], r["role"], r["kind"], r["name"], r["text"], r["blob_id"], ts))
                 if cur.rowcount == 1:
                     seq = cur.lastrowid
-                    conn.executemany("INSERT INTO lines (message_seq, line_no, role, text) VALUES (?, ?, ?, ?)",
-                                     [(seq, n, r["role"], line) for n, line in enumerate(r["text"].split("\n"), 1)])
+                    if not OWN_TOOL_RE.search(r["name"] or ""):
+                        conn.executemany("INSERT INTO lines (message_seq, line_no, role, text) VALUES (?, ?, ?, ?)",
+                                         [(seq, n, r["role"], line) for n, line in enumerate(r["text"].split("\n"), 1)])
                     self._add(seq, r["thread"], keys[i][1])
                     index.setdefault(keys[i], seq)
                     self.last_seq = seq
