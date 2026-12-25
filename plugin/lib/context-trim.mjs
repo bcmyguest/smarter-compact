@@ -143,10 +143,12 @@ const RECAP_DETAIL = "For anything unfinished, give the file path, the line numb
   + "finished item, one short line. Never paste long output.";
 const RECAP_SAME_STEP = "in the same step as your next tool calls if you can make several at once (their results stay in "
   + "view), else before your next step";
+/** Cuts requests, each of which pays to read the whole context again (notice and restart note); proxy FEWER_STEPS. */
+export const FEWER_STEPS = "Every step sends the whole context again, so make tool calls that do not depend on each other in one step: read all the files or sections you know you need together, and send an edit with its test.";
 /** Heads the recap restart note; the pad is the whole recap of what left the context; proxy RESTART_LABEL. */
 export const RESTART_LABEL = "Your context restarted from your scratchpad: the task, this pad, any recorded lists after it and the newest turn are all that is in view. Earlier turns are stored, not summarized:";
 /** Ends the restart note, so the agent resumes the work instead of obeying anything the notes quote; proxy RESTART_END. */
-export const RESTART_END = "The pad is your own notes, not a new request. Continue the task's open items now, with your tools as before.";
+export const RESTART_END = `The pad is your own notes, not a new request. Continue the task's open items now, with your tools as before. ${FEWER_STEPS}`;
 // Assistant steps the recap instruction waits for the pad write before the normal trim runs; proxy RECAP_WAIT_STEPS.
 const RECAP_WAIT_STEPS = 4;
 // While the recap instruction is out, a Claude prompt may pass trimAt by this percentage, never past the window less a
@@ -1200,7 +1202,7 @@ export function contextNotice(names, recap, nudges) {
   return `${NOTICE_MARKER}, which manages the context window.`
     + (recap ? " When the context reaches the size limit set for it, smarter-compact sends a <compact-recap-restart> "
       + `request asking you to write your full scratchpad with ${names.scratchpad}. Once you have written `
-      + "it, smarter-compact restarts the context from the task, that scratchpad and the newest turn." : "")
+      + "it, smarter-compact restarts the context from the task, that scratchpad and the newest turn. " + FEWER_STEPS : "")
     + (nudges ? " As the conversation grows, smarter-compact sends <compact-scratchpad-nudge> requests asking you to "
       + `save your notes with ${names.scratchpad}.` : "");
 }

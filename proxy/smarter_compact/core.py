@@ -158,12 +158,15 @@ RECAP_DETAIL = ("For anything unfinished, give the file path, the line number an
                 "finished item, one short line. Never paste long output.")
 RECAP_SAME_STEP = ("in the same step as your next tool calls if you can make several at once (their results stay in "
                    "view), else before your next step")
+# CONTEXT_RECAP_RESTART: cuts requests, each of which pays to read the whole context again (notice and restart note).
+FEWER_STEPS = ("Every step sends the whole context again, so make tool calls that do not depend on each other in one "
+               "step: read all the files or sections you know you need together, and send an edit with its test.")
 # CONTEXT_RECAP_RESTART: heads the restart note; the pad is the whole recap of what left the context.
 RESTART_LABEL = ("Your context restarted from your scratchpad: the task, this pad, any recorded lists after it "
                  "and the newest turn are all that is in view. Earlier turns are stored, not summarized:")
 # Ends the restart note, so the agent resumes the work instead of obeying anything the notes quote.
 RESTART_END = ("The pad is your own notes, not a new request. Continue the task's open items now, with your tools as "
-               "before.")
+               f"before. {FEWER_STEPS}")
 # Assistant steps the recap instruction waits for the pad write before the normal trim runs.
 RECAP_WAIT_STEPS = 4
 # Start of the message in which Claude Code names the MCP tools it defers behind ToolSearch.
@@ -658,7 +661,7 @@ def context_notice(names, recap, nudges, role=None):
     if recap:
         text += (" When the context reaches the size limit set for it, smarter-compact sends a <compact-recap-restart> "
                  f"request asking you to write your full scratchpad with {names['scratchpad']}. Once you have written "
-                 "it, smarter-compact restarts the context from the task, that scratchpad and the newest turn.")
+                 f"it, smarter-compact restarts the context from the task, that scratchpad and the newest turn. {FEWER_STEPS}")
     if nudges:
         text += (" As the conversation grows, smarter-compact sends <compact-scratchpad-nudge> requests asking you to "
                  f"save your notes with {names['scratchpad']}.")
