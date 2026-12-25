@@ -5,16 +5,16 @@ Context management (smart compaction) keeps long coding-agent sessions under a t
 <p align="center">
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="media/smart-compaction-dark.gif" />
-<img src="media/smart-compaction.gif" alt="Animation: the model context fills past trim_at_tokens; the system prompt, tools and task turn stay, older turns and the oldest tool step of the in-flight turn slide into the saved transcript, the cut turn gets the continuing-session pointer prepended, the last three tool steps stay, the context drops to the target, and one turn-2 excerpt returns through smart_compact_search" width="720" />
+<img src="media/smart-compaction.gif" alt="Animation: the model context fills past trim_at_tokens while the session store saves every message; a compact-recap-restart instruction on the newest message asks for the scratchpad; the agent writes it in tool step 2; the context restarts from the system prompt and tools, the task, a restart note (the six-section scratchpad, the user's earlier messages, files read and written, tests run), the current user message and the newest step; the older turns stay in the store, and one turn-2 excerpt returns through smart_compact_search" width="720" />
 </picture>
 <br />
-<sub>Older turns move to the session store, the cut turn carries a pointer, and <code>smart_compact_search</code> pulls a detail back.</sub>
+<sub>At the threshold the agent writes its scratchpad, the context restarts from it, and <code>smart_compact_search</code> pulls an older detail back.</sub>
 </p>
 
 <p align="center">
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="media/context-management-1-dark.svg" />
-<img src="media/context-management-1.svg" alt="Sequence diagram: Agent, proxy or plugin, context store, model API" width="640" />
+<img src="media/context-management-1.svg" alt="Sequence diagram of the agent, the proxy or plugin, the context store and the model API: a request reaches trim_at_tokens; the proxy stores every message and sends the whole prompt with an instruction to write the scratchpad; the agent writes six sections with smart_compact_scratchpad; the next request restarts from the system prompt, task, scratchpad, user's words, files and tests, and newest step; the agent searches the store for older messages. With no scratchpad written, or no scratchpad tool, the trim runs instead and keeps recent turns" width="640" />
 </picture>
 </p>
 

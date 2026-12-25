@@ -17,6 +17,8 @@ Long agent sessions outgrow the context window. Agents handle this in one of thr
 <source media="(prefers-color-scheme: dark)" srcset="media/context-research-1-dark.svg" />
 <img src="media/context-research-1.svg" alt="Flowchart: agent session, over trim threshold?, forward unchanged, keep system tools first user turn last user turn newest tool exchanges, SQLite session store, pointer to smart_compact_search or smart_compact_sql" width="720" />
 </picture>
+<br />
+<sub>The threshold trim these runs tested. The default is now the recap restart, which falls back to this trim.</sub>
 </p>
 
 ## Related work
