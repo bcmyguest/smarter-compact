@@ -36,6 +36,10 @@ calls as log lines (PR #16). Both smarter-compact arms carry that fix, so it can
 **Second change before any scored session.** The lean note now also lists what the user said, word for word, asks for the next
 action first, and has only a total cap of 6,000 characters. The rules above are unchanged.
 
+**Third change before any lean session was scored.** The lean smoke session restarted twice and answered 24 of 24. Its note showed that
+pasted logs crowd short messages out of the list of what the user said, so short messages now go first. `native` and `current` do not
+use that list. Compactions, trims and restarts are now all counted as falls of 30% or more in prompt size.
+
 **Exclusions.** Only sessions ended by a login, network or rate-limit error; these are rerun once. A session that stops
 answering or times out keeps its score.
 

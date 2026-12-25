@@ -2,7 +2,6 @@
 
 import json
 import re
-import sqlite3
 import sys
 from pathlib import Path
 
@@ -26,24 +25,20 @@ def prompt_size(usage):
     return sum(usage.get(k) or 0 for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
 
 
-def trims(run):
-    total = 0
-    for db in (run / "state").rglob("*.db"):
-        with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as conn:
-            total += conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'trim'").fetchone()[0]
-    return total
+def shrinks(sizes):
+    """How often the prompt fell by 30% or more from one request to the next: a compaction, a trim or a restart."""
+    return sum(now < 0.7 * before for before, now in zip(sizes, sizes[1:]))
 
 
 def main():
     tasks, runs = Path(sys.argv[1]), [Path(p) for p in sys.argv[2:]]
-    print("run\tarm\ttask\tright\tquestions\tcost\trequests\tpeak\tcompactions\tsearches\tseconds\tended")
+    print("run\tarm\ttask\tright\tquestions\tcost\trequests\tpeak\tshrinks\tsearches\tseconds\tended")
     for run in runs:
         meta = json.loads((run / "meta.json").read_text())
         gold = json.loads((tasks / meta["task"] / "gold.json").read_text())["queries"]
-        sizes, answers, compactions, searches, cost = {}, {}, trims(run), 0, 0
+        sizes, answers, searches, cost = {}, {}, 0, 0
         for line in (run / "stream.jsonl").read_text().splitlines():
             event = json.loads(line)
-            compactions += event.get("subtype") == "compact_boundary"
             cost = event.get("total_cost_usd", cost)
             if event.get("type") != "assistant":
                 continue
@@ -55,7 +50,7 @@ def main():
                     answers[key.strip()] = value
         score = sum(right(q, answers.get(str(q.get("key", q.get("qid"))), "")) for q in gold)
         print(run.name, meta["arm"], meta["task"], score, len(gold), f"{cost:.3f}", len(sizes), max(sizes.values(), default=0),
-              compactions, searches, meta["seconds"], meta["ended"], sep="\t")
+              shrinks(list(sizes.values())), searches, meta["seconds"], meta["ended"], sep="\t")
 
 
 if __name__ == "__main__":
