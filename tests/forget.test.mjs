@@ -96,7 +96,7 @@ test("forget cleans the saved trim state, cut and one-line copies included", () 
       restart_note: `${clean}\n- said ${FORGOTTEN} ok\n- start ${FORGOTTEN}${long}${FORGOTTEN} end\n- a ${FORGOTTEN}${short}b\n- /w/${FORGOTTEN}…tail`,
       // A redacted pad is no new pad write.
       ...(sid === "s1" ? { recap: fingerprint(clean) } : {}) } } });
-    assert.equal(fs.statSync(state(sid)).mode & 0o777, 0o600);
+    if (process.platform !== "win32") assert.equal(fs.statSync(state(sid)).mode & 0o777, 0o600);
   }
   assert.deepEqual(fs.readdirSync(path.join(ctx, "sessions")).filter((f) => f.endsWith(".tmp")), []);
   // A string that is also part of a hash or a key name leaves the state readable.
