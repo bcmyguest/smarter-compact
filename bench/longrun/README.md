@@ -12,6 +12,14 @@ One session fixes up to 40 one-token bugs in eight large modules of [boltons](ht
 - **Decision:** the fix stands if `new` has a lower `again` than `old` on at least 3 of 4 seeds and fixes on average no more than 2 tickets fewer. With four seeds this shows direction, not a precise size.
 - A run that dies on a login, rate-limit or network error is repeated and named here. Every other run counts.
 
+### Added later: native compaction under 100K
+
+We added this arm after grading the first 12 runs, because no arm had tested Claude Code's own compaction. We wrote this plan while the runs were going, after seeing the first compactions fire and before grading any run.
+
+- **Arm `native`:** Claude Code alone with `CLAUDE_CODE_AUTO_COMPACT_WINDOW=128000`. The first two compactions fired at 96K and 97K tokens, close to the 95K trims of the proxy arms.
+- **Runs:** seeds 1, 2, 3 and 5, the same tasks, model, time limit and grading.
+- **Comparison:** tickets fixed, repeated reading and cost, against `new` on the same seeds. We expect `native` to fix fewer tickets than `new`. Four runs can show a large gap only.
+
 ## Results (2026-12-24)
 
 The fix met the rule: less re-reading than v0.13.0 on 3 of 4 seeds, and 140 tickets fixed against 141. All 12 runs finished; none was repeated or left out. Rows are in [results.tsv](results.tsv).
