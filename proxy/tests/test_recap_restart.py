@@ -18,6 +18,7 @@ from smarter_compact.core import (  # noqa: E402
     NOTICE_MARKER, RESTART_LABEL, recall_tool_names, recap_instruction, scratchpad_nudge,
 )
 from smarter_compact.ledger import POINTERS_MAX_CHARS, pointers  # noqa: E402
+from smarter_compact.settings import Settings  # noqa: E402
 
 INSTRUCTION_TAG = "<compact-recap-restart>"
 PAD = "## Objective\nfix the flaky test\n\n## Remaining plan\nrewrite the fixture\n"
@@ -359,6 +360,20 @@ class RecapRestartTests(Base):
             self.assertTrue(listed([bash(command, out)])[0].endswith(f"Latest test results:\n- {want}"), command)
         text, _ = listed([bash(f"cd /{d} && npm test | tail -{k}", "1 passed in 1s") for k, d in enumerate("aab", 1)])
         self.assertTrue(text.endswith("results:\n- passed: npm test (in /b)\n- passed: npm test (in /a)"), text)
+
+    def test_the_pad_cap_is_larger_with_the_restart_on(self):
+        for env, want in (({}, 2500), ({"CONTEXT_RECAP_RESTART": "1"}, 6000), ({"CONTEXT_RECAP_RESTART": ""}, 2500),
+                          ({"CONTEXT_RECAP_RESTART": "1", "CONTEXT_SCRATCHPAD_MAX_CHARS": "2500"}, 2500),
+                          ({"CONTEXT_RECAP_RESTART": "1", "CONTEXT_SCRATCHPAD_MAX_CHARS": "12k"}, 6000)):
+            self.assertEqual(Settings.from_env(env).scratchpad_max_chars, want, env)
+
+    def test_the_cap_the_agent_was_told_is_recorded_for_the_mcp_server(self):
+        state = lambda: json.loads((self.ctx / "sessions" / f"{SID}.trim.json").read_text())  # noqa: E731
+        msgs = ask(anth_history(4), 0)
+        self.on(msgs, scratchpad_max_chars=6000)
+        self.assertEqual(state()["pad_cap"], 6000)
+        self.on(msgs, recap_restart=False)
+        self.assertNotIn("pad_cap", state())
 
     def test_restart_texts_ask_for_the_lines_that_matter(self):
         names = recall_tool_names(["smart_compact_scratchpad"])

@@ -22,14 +22,33 @@ const ASCII_TRIM_RE = /^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g;
 const SID_UNSAFE_RE = /[^A-Za-z0-9._-]/gu;
 /** The scratchpad's cap in characters and the range CONTEXT_SCRATCHPAD_MAX_CHARS accepts; same as proxy settings.py. */
 export const SCRATCHPAD_MAX_CHARS = 2500;
+/** The default with CONTEXT_RECAP_RESTART on, where the pad is the whole recap. */
+export const RESTART_SCRATCHPAD_MAX_CHARS = 6000;
 const SCRATCHPAD_MAX_CHARS_RANGE = [500, 50000];
 
-/** CONTEXT_SCRATCHPAD_MAX_CHARS when it is plain digits within SCRATCHPAD_MAX_CHARS_RANGE, else the default. */
-export function scratchpadMaxChars(env = process.env) {
+/** True when CONTEXT_RECAP_RESTART is on (default off), with the proxy's flag spelling. */
+export function recapRestartOn(env = process.env) {
+  return !["0", "false", "no", "off"].includes(String(env.CONTEXT_RECAP_RESTART || "0").trim().toLowerCase());
+}
+
+/** CONTEXT_SCRATCHPAD_MAX_CHARS when it is plain digits within SCRATCHPAD_MAX_CHARS_RANGE, else null. */
+export function scratchpadSetChars(env = process.env) {
   const raw = String(env.CONTEXT_SCRATCHPAD_MAX_CHARS ?? "").trim();
   const value = /^[0-9]{1,9}$/.test(raw) ? Number(raw) : 0;
   const [low, high] = SCRATCHPAD_MAX_CHARS_RANGE;
-  return value >= low && value <= high ? value : SCRATCHPAD_MAX_CHARS;
+  return value >= low && value <= high ? value : null;
+}
+
+/** The pad's cap: the set value, else the default, which is higher with CONTEXT_RECAP_RESTART on. */
+export function scratchpadMaxChars(env = process.env) {
+  return scratchpadSetChars(env) ?? (recapRestartOn(env) ? RESTART_SCRATCHPAD_MAX_CHARS : SCRATCHPAD_MAX_CHARS);
+}
+
+/** The cap for one session's pad: at least the one the proxy told the agent (trim state pad_cap), so no pad written to it is cut. */
+export function sessionPadChars(env, root, sid) {
+  let asked = 0;
+  try { asked = JSON.parse(fs.readFileSync(path.join(root, "sessions", `${sid}.trim.json`), "utf8")).pad_cap; } catch { /* none recorded */ }
+  return Math.max(scratchpadMaxChars(env), Number.isInteger(asked) ? asked : 0);
 }
 
 /**

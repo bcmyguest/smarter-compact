@@ -16,7 +16,8 @@ import { embeddingEndpoint, queryText } from "../local-embedding.mjs";
 import { FORGET_MIN_CHARS, FORGOTTEN, forgetText } from "../forget.mjs";
 import { contextStoreEnvFromConfig } from "../context-config.mjs";
 import {
-  SCRATCHPAD_MAX_CHARS, contextRoot as hookContextRoot, sanitizeSessionId as hookSanitizeSessionId, scratchpadMaxChars,
+  SCRATCHPAD_MAX_CHARS, contextRoot as hookContextRoot, recapRestartOn, sanitizeSessionId as hookSanitizeSessionId, scratchpadMaxChars,
+  scratchpadSetChars, sessionPadChars,
 } from "../context-store.mjs";
 import {
   DB_SUFFIX, EVENT_WINDOW_HOURS, SCHEMA_VERSION, fetchEmbeddings, maybeSweepContextStore, nearest, proxyCodeVersion,
@@ -224,9 +225,9 @@ export const CONTEXT_STORE_MCP_TOOLS = [
 
 export const CONTEXT_STORE_TOOL_NAMES = new Set(CONTEXT_STORE_MCP_TOOLS.map((t) => t.name));
 
-/** Each section's cap under a pad cap of max characters: the default caps in proportion, headings left out; null above the default, where only the total counts. */
-function sectionCaps(max) {
-  if (max > SCRATCHPAD_MAX_CHARS) return null;
+/** Each section's cap under a pad cap of max characters: the default caps in proportion, headings left out; null for a higher total someone set (preset false), where only the total counts. */
+function sectionCaps(max, preset = false) {
+  if (max > SCRATCHPAD_MAX_CHARS && !preset) return null;
   const room = max - (SCRATCHPAD_MAX_CHARS - SCRATCHPAD_SECTION_SUM);
   return Object.fromEntries(Object.entries(SCRATCHPAD_SECTION_MAX)
     .map(([key, cap]) => [key, Math.floor((cap * room) / SCRATCHPAD_SECTION_SUM)]));
@@ -276,12 +277,11 @@ export function scratchpadEnabled(env = process.env) {
   return !["0", "false", "no", "off"].includes(String(env.CONTEXT_SCRATCHPAD || "1").trim().toLowerCase());
 }
 
-/** True when CONTEXT_RECAP_RESTART is on (default off). */
-const recapRestart = (env) => !["0", "false", "no", "off"].includes(String(env.CONTEXT_RECAP_RESTART || "0").trim().toLowerCase());
-
 /** The tools this server lists: the scratchpad only with CONTEXT_SCRATCHPAD on, so other tool lists stay unchanged. */
 export function contextStoreTools(env = process.env) {
-  return scratchpadEnabled(env) ? [...CONTEXT_STORE_MCP_TOOLS, scratchpadTool(scratchpadMaxChars(env), recapRestart(env))] : CONTEXT_STORE_MCP_TOOLS;
+  if (!scratchpadEnabled(env)) return CONTEXT_STORE_MCP_TOOLS;
+  const max = scratchpadMaxChars(env);
+  return [...CONTEXT_STORE_MCP_TOOLS, scratchpadTool(max, recapRestartOn(env), sectionCaps(max, scratchpadSetChars(env) === null))];
 }
 
 /** `$SMARTER_COMPACT_STATE_DIR/context` (trimmed), read at call time; same resolver as the hooks. */
@@ -908,8 +908,10 @@ function sectionUpdates(args, command, caps) {
 
 /** smart_compact_scratchpad: view/update/create/str_replace/insert on the session's pad, capped at CONTEXT_SCRATCHPAD_MAX_CHARS. */
 function scratchpad(args, env) {
-  const max = scratchpadMaxChars(env);
   const sid = sanitizeSessionId(args.session_id);
+  const max = sessionPadChars(env, contextRoot(env), sid);
+  // A cap only the proxy knows may be one set without section caps, so none applies.
+  const caps = max > scratchpadMaxChars(env) ? null : sectionCaps(max, scratchpadSetChars(env) === null);
   const command = String(args.command ?? "");
   if (!SCRATCHPAD_COMMANDS.includes(command)) throw new Error(`command must be one of ${SCRATCHPAD_COMMANDS.join(", ")}`);
   const file = scratchpadPath(env, sid);
@@ -929,13 +931,13 @@ function scratchpad(args, env) {
     const lines = text ? text.split("\n").map((line, i) => `${String(i + 1).padStart(6)}\t${line}`).join("\n") : "";
     return { session_id: sid, chars: text.length, max_chars: max, text: lines };
   } else if (command === "create") {
-    const given = sectionUpdates(fields, command, sectionCaps(max));
+    const given = sectionUpdates(fields, command, caps);
     if (Object.keys(given).length && typeof args.file_text === "string") {
       throw new Error("create takes file_text or section fields, not both");
     }
     next = Object.keys(given).length ? renderPad(given) : string("file_text");
   } else if (command === "update") {
-    const given = sectionUpdates(fields, command, sectionCaps(max));
+    const given = sectionUpdates(fields, command, caps);
     if (!Object.keys(given).length) throw new Error(`update needs at least one of ${SCRATCHPAD_SECTIONS.join(", ")}`);
     next = renderPad({ ...parsePad(text), ...given });
   } else if (command === "str_replace") {

@@ -122,7 +122,7 @@ test("the threshold sends the instruction and arms the restart", withHome(async 
   assert.ok(dumped.includes(INSTRUCTION_TAG));
   const noted = view.flatMap((m) => (m.content ?? []).filter((p) => p?.type === "text" && (p.text ?? "").includes(INSTRUCTION_TAG)));
   assert.equal(noted.length, 1);
-  assert.ok(noted[0].text.includes(recapInstruction(SID, recallToolNames([{ name: "smart_compact_scratchpad" }]))));
+  assert.ok(noted[0].text.includes(recapInstruction(SID, recallToolNames([{ name: "smart_compact_scratchpad" }]), 6000)));
   assert.equal(events(home, "trim").length, 1);
   assert.deepEqual(events(home, "recap_restart"), []);
   const t = thread(home);

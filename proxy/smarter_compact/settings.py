@@ -50,6 +50,8 @@ MODEL_TRIM_TO_TOKENS = (
 DEFAULT_SCRATCHPAD_NUDGE_AT = 0.75
 # The pad's cap in characters and the range CONTEXT_SCRATCHPAD_MAX_CHARS accepts; same as plugin/lib/context-store.mjs.
 DEFAULT_SCRATCHPAD_MAX_CHARS = 2500
+# The default with CONTEXT_RECAP_RESTART on, where the pad is the whole recap.
+RESTART_SCRATCHPAD_MAX_CHARS = 6000
 SCRATCHPAD_MAX_CHARS_RANGE = (500, 50000)
 # While the recap instruction is out, a Claude prompt may pass trim_at by this percentage, never past the 200K window
 # less a 32K reply, and for Haiku not past its 100K billing tier. Other models' windows are unknown: no headroom.
@@ -127,11 +129,14 @@ def _positive_int(env, name, default):
 
 
 def _scratchpad_max_chars(env):
-    """CONTEXT_SCRATCHPAD_MAX_CHARS when it is plain digits within SCRATCHPAD_MAX_CHARS_RANGE, else the default."""
+    """CONTEXT_SCRATCHPAD_MAX_CHARS when it is plain digits within SCRATCHPAD_MAX_CHARS_RANGE, else the default, which
+    is higher with CONTEXT_RECAP_RESTART on."""
     raw = str(env.get("CONTEXT_SCRATCHPAD_MAX_CHARS", "")).strip()
     value = int(raw) if re.fullmatch(r"[0-9]{1,9}", raw) else 0
     low, high = SCRATCHPAD_MAX_CHARS_RANGE
-    return value if low <= value <= high else DEFAULT_SCRATCHPAD_MAX_CHARS
+    if low <= value <= high:
+        return value
+    return RESTART_SCRATCHPAD_MAX_CHARS if _flag(env, "CONTEXT_RECAP_RESTART", "0") else DEFAULT_SCRATCHPAD_MAX_CHARS
 
 
 def _flag(env, name, default="1"):

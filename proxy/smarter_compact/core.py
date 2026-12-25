@@ -169,6 +169,8 @@ NUDGE_MARK_KEY = "nudge_mark"
 NOTICE_MARKER = "Context manager: the user runs this session through smarter-compact"
 # Thread roots whose notice went out without naming a role, so it never gains one mid-session (trim state).
 NOTICE_PLAIN_KEY = "notice_plain"
+# CONTEXT_RECAP_RESTART: the pad cap the agent was told, for an MCP server whose own environment sets a smaller one.
+PAD_CAP_KEY = "pad_cap"
 # CONTEXT_KEEP_ERRORS keeps an error result whole only up to this many characters; a longer one clears as usual.
 KEEP_ERRORS_MAX_CHARS = 2000
 # A tool result that reports a failure (CONTEXT_KEEP_ERRORS, and no ledger observation): a nonzero exit, a traceback,
@@ -1799,6 +1801,11 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
         cap = settings.scratchpad_max_chars
         pad_names = recall_tool_names(request_tool_names(data)) if settings.scratchpad else None
         recap_on = settings.recap_restart and settings.scratchpad and not evicting
+        if state.get(PAD_CAP_KEY) != (cap if recap_on else None):
+            state[PAD_CAP_KEY] = cap
+            if not recap_on:
+                del state[PAD_CAP_KEY]
+            store.save_trim(sid, state)
         if recap_on:
             entry = threads.get(root) or {}
             if entry.get("restart_fp"):

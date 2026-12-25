@@ -15,7 +15,7 @@ import { embeddingEndpoint } from "./local-embedding.mjs";
 import {
   LEDGER_HEAD, LEDGER_MAX, POINTERS_MAX_CHARS, REUSE_PREFIX, coreId, effects, ledgerBlock, nudgeLine, pointers, reduceLog, runOutcome, testCommand, walk,
 } from "./context-ledger.mjs";
-import { SCRATCHPAD_MAX_CHARS, contextRoot, sanitizeSessionId, scratchpadMaxChars } from "./context-store.mjs";
+import { SCRATCHPAD_MAX_CHARS, contextRoot, recapRestartOn, sanitizeSessionId, scratchpadMaxChars } from "./context-store.mjs";
 import { blobRef, chain, dropSession, openSession, scheduleEmbedding, storeSettings } from "./session-db.mjs";
 
 const SURROGATE_RE = /[\uD800-\uDFFF]/;
@@ -350,7 +350,7 @@ export function trimSettings(env = process.env, home = env.HOME) {
     // The pad's cap in characters; the MCP server reads the same variable (CONTEXT_SCRATCHPAD_MAX_CHARS).
     scratchpadMaxChars: scratchpadMaxChars(env),
     // Recap restart: at the threshold write the whole pad, then restart to task + pad + newest turn (CONTEXT_RECAP_RESTART=1).
-    recapRestart: flag("CONTEXT_RECAP_RESTART", "0"),
+    recapRestart: recapRestartOn(env),
     // Each trim first clears every tool result but the newest N, keeping all turns and calls; 0 is off.
     clearKeepResults: Math.max(int("CONTEXT_CLEAR_KEEP_RESULTS", 10), 0),
     // Wherever a tool result is cleared or masked, its call's input strings over N chars become placeholders; 0 is off.
@@ -2310,6 +2310,12 @@ async function trimSession(request, settings, deps, { original, sid, store, item
     let spoken = new Set();
     const cap = settings.scratchpadMaxChars ?? SCRATCHPAD_MAX_CHARS;
     const recapOn = Boolean(settings.recapRestart && settings.scratchpad);
+    // The cap the agent was told, for an MCP server whose own environment sets a smaller one; proxy PAD_CAP_KEY.
+    if (state.pad_cap !== (recapOn ? cap : undefined)) {
+      if (recapOn) state.pad_cap = cap;
+      else delete state.pad_cap;
+      store.saveTrim(sid, state);
+    }
     if (recapOn) {
       let entry = threads.get(root) ?? {};
       if (entry.restart_fp) {

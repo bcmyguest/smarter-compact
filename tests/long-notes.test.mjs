@@ -237,8 +237,33 @@ test("the tool text allows quoted lines only with the restart on", () => {
   const described = (value) => contextStoreTools({ CONTEXT_RECAP_RESTART: value }).at(-1).description;
   for (const off of [undefined, "", "0"]) assert.equal(described(off), SCRATCHPAD_MCP_TOOL.description);
   assert.match(SCRATCHPAD_MCP_TOOL.description, /; no logs, code or command output\. It persists/);
-  assert.equal(described("1"), SCRATCHPAD_MCP_TOOL.description.replace("no logs, code or command output", "no long output"));
+  assert.equal(described("1"), SCRATCHPAD_MCP_TOOL.description
+    .replace("no logs, code or command output", "no long output").replace("At most 2500", "At most 6000")
+    .replace("objective 300, facts 600, changes 400, verification 400, dead_ends 300, remaining_plan 350",
+      "objective 746, facts 1493, changes 995, verification 995, dead_ends 746, remaining_plan 871"));
 });
+
+test("the restart raises the default cap for the server and the compaction hook; a set cap wins", withHome(async (home) => {
+  const on = { HOME: home, SMARTER_COMPACT_STATE_DIR: home, CONTEXT_RECAP_RESTART: "1" };
+  const write = (env, size) => callContextStoreTool("smart_compact_scratchpad",
+    { session_id: SID, command: "create", file_text: "x".repeat(size) }, { env });
+  assert.equal((await write(on, 6000)).max_chars, 6000);
+  assert.equal(sessionPadText(on, SID).length, 6000);
+  await assert.rejects(async () => write(on, 6001), /over the 6000 cap/);
+  await assert.rejects(async () => write({ ...on, CONTEXT_SCRATCHPAD_MAX_CHARS: "2500" }, 2501), /over the 2500 cap/);
+}));
+
+test("a server that does not see the restart takes the cap the proxy recorded for the session", withHome(async (home) => {
+  const env = { HOME: home, SMARTER_COMPACT_STATE_DIR: home };
+  const facts = { session_id: SID, command: "create", facts: "x".repeat(5000) };
+  await assert.rejects(async () => callContextStoreTool("smart_compact_scratchpad", facts, { env }), /facts would be/);
+  const sessions = path.join(home, "context", "sessions");
+  fs.mkdirSync(sessions, { recursive: true });
+  fs.writeFileSync(path.join(sessions, `${SID}.trim.json`), JSON.stringify({ version: 1, threads: {}, pad_cap: 6000 }));
+  const written = await callContextStoreTool("smart_compact_scratchpad", facts, { env });
+  assert.equal(written.max_chars, 6000);
+  assert.equal(sessionPadText(env, SID).length, written.chars);
+}));
 
 test("only a raised cap's tool texts drop the section caps", () => {
   const texts = (cap) => {
