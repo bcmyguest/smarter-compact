@@ -8,6 +8,7 @@
  * the stored row instead of storing the text again. The store cannot reach copies outside it (the agent's own
  * transcript files, the live context, provider logs).
  */
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { inert } from "./context-ledger.mjs";
@@ -23,6 +24,8 @@ const CUT_MARKS = [" […] ", "…", "\n</compact-scratchpad>"];
 const CUT_MAX_CHARS = 2000;
 const HASH_RE = /^[0-9a-f]{16,64}$/;
 
+/** The pad's hash as the Python proxy writes it (tokens.py fingerprint of a string); the plugin's own differs. */
+const proxyFingerprint = (pad) => crypto.createHash("sha256").update(JSON.stringify(pad), "utf8").digest("hex").slice(0, 32);
 const nowIso = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
 
 /** Replace every occurrence of text in one session database; returns the rows changed. */
@@ -110,10 +113,10 @@ function redactState(file, text, pads) {
     if (body.includes(text)) fs.rmSync(file);
     return body.includes(text);
   }
-  const [padBefore, padAfter] = pads.map(fingerprint);
+  const [before, after] = pads.map((pad) => [fingerprint(pad), proxyFingerprint(pad)]);
   // Keys and hashes are the state's own, so a short text that matches one leaves them.
   const clean = (value) => {
-    if (typeof value === "string") return value === padBefore ? padAfter : HASH_RE.test(value) ? value : redactNote(value, text);
+    if (typeof value === "string") return before.includes(value) ? after[before.indexOf(value)] : HASH_RE.test(value) ? value : redactNote(value, text);
     if (Array.isArray(value)) return value.map(clean);
     return value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, clean(v)])) : value;
   };

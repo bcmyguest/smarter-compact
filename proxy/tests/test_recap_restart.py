@@ -492,6 +492,28 @@ class RecapRestartTests(Base):
                 self.assertNotIn("pw ", sent, shape)
                 msgs = [*msgs, answer("c" * 14000)]
 
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_a_forget_while_a_restart_waits_is_no_pad_write(self):
+        secret = "sk-live-4f9a2c1d8e7b"
+        mid_turn = {"role": "user", "content": [{"type": "text", "text": REMINDER.format(MID_TURN.format(f"use {secret} for staging"))}]}
+        msgs = ask([*anth_history(3), mid_turn, *anth_history(4)[-4:]], 0)
+        self.pad(f"{PAD}key: {secret}\n")
+        self.on(msgs)
+        state = self.ctx / "sessions" / f"{SID}.trim.json"
+        pending = [t["recap"] for t in json.loads(state.read_text())["threads"].values()]
+        self.assertEqual(len(pending), 1)
+        subprocess.run(["node", "--input-type=module", "-e", FORGET_JS, (LIB / "forget.mjs").as_uri(), str(self.ctx), secret],
+                       check=True, capture_output=True)
+        self.assertNotEqual([t["recap"] for t in json.loads(state.read_text())["threads"].values()], pending)
+        self.on(msgs)
+        self.assertEqual(self.events("recap_restart"), [])
+        self.pad(f"{PAD}new notes\n")
+        view = self.on(reply(msgs, 1))["messages"]
+        self.assertEqual(len(self.events("recap_restart")), 1)
+        # The redacted row keeps its mid-turn wrapper, so the message is still listed.
+        self.assertIn("- use [forgotten] for staging\\n", json.dumps(view[0]))
+        self.assertNotIn(secret, json.dumps(view))
+
     def test_calls_made_with_the_pad_write_keep_their_results(self):
         msgs = ask(anth_history(4), 0)
         self.on(msgs)
