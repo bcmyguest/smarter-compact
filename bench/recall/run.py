@@ -87,18 +87,17 @@ def drive(proc, out, task):
     return "done", delivered
 
 
-def main():
-    arm, task, run, port = sys.argv[1], Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve(), int(sys.argv[4])
-    shutil.rmtree(run, ignore_errors=True)
+def session(arm, task, run, port, flags, allowed, feed):
+    """Start Claude Code (and the proxy for a smarter-compact arm), let feed(proc, out, work) talk to it, and save meta.json."""
     home, work = run / "home", run / "work"
     home.mkdir(parents=True)
-    work.mkdir()
+    work.mkdir(exist_ok=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CONTEXT_", "SMARTER_", "ANTHROPIC_", "CLAUDE"))}
     env.update(HOME=str(home), CLAUDE_CONFIG_DIR=str(home / ".claude"), DISABLE_AUTOUPDATER="1",
                CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", ENABLE_CLAUDEAI_MCP_SERVERS="false",
                CLAUDE_CODE_OAUTH_TOKEN=Path("/sandbox/token").read_text().strip())
     cmd = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model", MODEL,
-           "--tools", "", "--strict-mcp-config"]
+           "--strict-mcp-config", *flags]
     proxy = None
     if arm == "native":
         env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = NATIVE_WINDOW
@@ -116,14 +115,17 @@ def main():
         (run / "mcp.json").write_text(json.dumps({"mcpServers": {"smarter-compact": {
             "type": "stdio", "command": "node", "args": [str(code / "plugin/lib/mcp/server.mjs")],
             "env": {"SMARTER_COMPACT_STATE_DIR": str(state), **extra}}}}))
-        cmd += ["--mcp-config", str(run / "mcp.json"), "--allowedTools", "mcp__smarter-compact"]
+        cmd += ["--mcp-config", str(run / "mcp.json")]
+        allowed = [*allowed, "mcp__smarter-compact"]
+    if allowed:
+        cmd += ["--allowedTools", ",".join(allowed)]
     start = time.time()
     with open(run / "stream.jsonl", "w") as out, open(run / "stderr.txt", "w") as err:
         proc = subprocess.Popen(cmd, cwd=work, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, text=True)
         timer = threading.Timer(TIMEOUT, proc.kill)
         timer.start()
         try:
-            ended, delivered = drive(proc, out, task)
+            ended, delivered = feed(proc, out, work)
         except BrokenPipeError:
             ended, delivered = "claude ended", None
         timed_out = not timer.is_alive()
@@ -131,8 +133,14 @@ def main():
         proc.kill()
     if proxy:
         proxy.terminate()
-    (run / "meta.json").write_text(json.dumps({"arm": arm, "task": task.name, "ended": "timeout" if timed_out else ended,
+    (run / "meta.json").write_text(json.dumps({"arm": arm, "task": task, "ended": "timeout" if timed_out else ended,
                                                "delivered": delivered, "seconds": round(time.time() - start)}))
+
+
+def main():
+    task, run = Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve()
+    shutil.rmtree(run, ignore_errors=True)
+    session(sys.argv[1], task.name, run, int(sys.argv[4]), ["--tools", ""], [], lambda proc, out, _: drive(proc, out, task))
 
 
 if __name__ == "__main__":
