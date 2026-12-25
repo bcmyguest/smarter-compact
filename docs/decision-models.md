@@ -63,7 +63,8 @@ What we ran into:
 - **Compare with simple rules first.** Putting longer pieces first costs nothing, and it beat five of the seven models on code.
 - **Memory grows with the input.** Kev 0.8B peaked at 9.1 GB and Kev 4B at 10.2 GB on long tool results. The Deciders added roughly 6 GB (2B) and 8 GB (4B). An 8 GB limit killed three servers. Set a hard limit so a long input cannot take down the machine.
 - **Handle blank answers.** Some answers come back as `null`: 4 of 699 for Kev 4B on code, 9 of 1,224 for Decider 4B on code, and 5 of 2,061 for Nemotron on guides.
-- **A model that loads may still not answer.** `llama-server` returned error 501 for Sage 0.8B and 2B and JevK5 2B. It also refused both Decider models, so we read their answers through a small adapter. Against the authors' own engine, the adapter flipped 1 of 37 yes/no answers on the 2B and 3 of 37 on the 4B.
+- **A model that loads may still not answer.** `llama-server` returned error 501 for Sage 0.8B and 2B and JevK5 2B. It also refused both Decider models, so we read their answers through a small adapter. On the CPU its yes/no answers matched the authors' own engine on all 37 comparison questions.
+- **The GPU can change answers.** On our AMD GPU through Vulkan, the same setup flipped 1 of 37 answers on the 2B and 3 of 37 on the 4B. We did not find the cause.
 - **A hosted model sees your data.** It receives the tool output and the task.
 
 ## Limits
@@ -73,4 +74,5 @@ What we ran into:
 - Speeds come from one machine whose GPU was also serving another model. A free GPU will be faster.
 - Four requests failed outright (one for Kev 4B, three for Decider 4B). We counted the missing answers as neutral.
 - Our script marks a run with failed requests as invalid, and we did not rerun Decider 4B. Perfect scores for its 9 missing answers would bring it to 0.658, still short of the 0.726 it needed.
+- The Decider scores come from the GPU, so they carry that drift. A CPU rerun of the 4B on guides might move its 76%; we do not expect it to reach 90%, but we have not checked.
 - SWE-Pruner and Squeez come with a fixed prompt format, so we did not tune them on the 22. Both first failed on an earlier, separate set of cases, where we had given them a vague question. We wrote fuller questions and scored those once on these 75. We did not retrain either model. With the vague question SWE-Pruner also failed on guides, at 0.678 (0.61–0.75); we did not try it there again.
