@@ -13,7 +13,7 @@ import path from "node:path";
 import { withProxyEnvSecrets } from "./brand.mjs";
 import { embeddingEndpoint } from "./local-embedding.mjs";
 import {
-  LEDGER_HEAD, LEDGER_MAX, REUSE_PREFIX, coreId, effects, ledgerBlock, nudgeLine, reduceLog, runOutcome, testCommand, walk,
+  LEDGER_HEAD, LEDGER_MAX, POINTERS_MAX_CHARS, REUSE_PREFIX, coreId, effects, ledgerBlock, nudgeLine, pointers, reduceLog, runOutcome, testCommand, walk,
 } from "./context-ledger.mjs";
 import { SCRATCHPAD_MAX_CHARS, contextRoot, sanitizeSessionId, scratchpadMaxChars } from "./context-store.mjs";
 import { blobRef, chain, dropSession, openSession, scheduleEmbedding, storeSettings } from "./session-db.mjs";
@@ -1645,6 +1645,12 @@ export function recapRestartText(sid, pad, names = LEGACY_RECALL_NAMES, cap = SC
     + `<compact-scratchpad>\n${pad.slice(0, cap)}\n</compact-scratchpad>`;
 }
 
+/** The restart note's list of files and test results, from the tool calls in items; proxy restart_pointers. */
+export function restartPointers(items, sid, names = LEGACY_RECALL_NAMES) {
+  return pointers(walk(ledgerSteps(items), items.length).state,
+    `${names.search}(session_id="${sid}", query="<words from the line>", role="all", context=1)`);
+}
+
 /** The message with note appended: a text part on a user message, after a tool message's last text result; else null. */
 export function appendedNote(message, note) {
   if (message?.role === "user") {
@@ -2331,6 +2337,9 @@ async function trimSession(request, settings, deps, { original, sid, store, item
             gone = release(items, system);
           }
           let note = recapRestartText(sid, pad, toolNames, cap);
+          // Built once and stored in restart_note, so later requests repeat the same bytes.
+          const listed = restartPointers(original, sid, toolNames);
+          if (listed) note = `${note}\n${listed}`;
           const goneText = releasedText(gone);
           if (goneText) {
             store.writeBlob(blobId(goneText), goneText);
@@ -2377,7 +2386,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
       // Ask without trimming when the message takes a note and a restart, its pad full, would free enough.
       const left = estimatePromptTokens(baseChars + sizeChars(old, recapView(base, first, items.length, "")), state.usage, root, ratio);
       ask = nudged(base, noteAt, "x") !== base && tokens - left >= (settings.trimMinGainTokens ?? 0)
-        && left + estimateAddedTokens(cap, state.usage, root, ratio) < trimAt;
+        && left + estimateAddedTokens(cap + POINTERS_MAX_CHARS, state.usage, root, ratio) < trimAt;
     }
     // CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS: counted on the client's own history, so a trim does not reset it.
     const everyTokens = settings.scratchpad ? settings.scratchpadNudgeEveryTokens ?? 0 : 0;

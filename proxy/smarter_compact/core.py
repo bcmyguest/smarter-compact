@@ -465,6 +465,13 @@ def recap_restart_text(sid, pad, names=None, cap=SCRATCHPAD_MAX_CHARS):
     )
 
 
+def restart_pointers(adapter, items, sid, names=None):
+    """The restart note's list of files and test results, from the tool calls in items (ledger.pointers)."""
+    names = names or _LEGACY_NAMES
+    state, _ = ledger_mod.walk(_ledger_steps(adapter, items), len(items))
+    return ledger_mod.pointers(state, f'{names["search"]}(session_id="{sid}", query="<words from the line>", role="all", context=1)')
+
+
 def _nudged(adapter, items, at, text):
     """items with the nudge appended to item `at`; items itself when there is none to show."""
     if at is None or not text:
@@ -1815,6 +1822,10 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
                         system = _system_bound(adapter, items, settings.system_keep_tokens, ratio, system)
                         adapter.released = _released(adapter, items, system)
                     note = recap_restart_text(sid, pad, pad_names, cap)
+                    # Built once and stored in restart_note, so later requests repeat the same bytes.
+                    pointers = restart_pointers(adapter, original, sid, pad_names)
+                    if pointers:
+                        note = f"{note}\n{pointers}"
                     gone = _released_text(adapter, items)
                     if gone:
                         store.write_blob(blob_id(gone), gone)
@@ -1862,7 +1873,7 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
             left = estimate_prompt_tokens(base_chars + _size(old, recap_view(adapter, base, first, len(items), "")),
                                           state.get("usage"), root, ratio)
             ask = _nudged(adapter, base, note_at, "x") is not base and tokens - left >= settings.trim_min_gain_tokens \
-                and left + estimate_added_tokens(cap, state.get("usage"), root, ratio) < trim_at
+                and left + estimate_added_tokens(cap + ledger_mod.POINTERS_MAX_CHARS, state.get("usage"), root, ratio) < trim_at
         # CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS: counted on the client's own history, so a trim does not reset it.
         every_tokens = settings.scratchpad_nudge_every_tokens if settings.scratchpad and not evicting else 0
         if (recap_on or every_tokens > 0) and scratchpad_available(pad_names, data):
