@@ -26,7 +26,7 @@ function runHook(msg, t, extraEnv = {}, raw = undefined) {
   return spawnSync(process.execPath, [HOOK], {
     input: raw === undefined ? JSON.stringify(msg) : raw,
     encoding: "utf8",
-    env: { ...process.env, HOME: t.home, SMARTER_COMPACT_STATE_DIR: t.state, ...extraEnv },
+    env: { ...process.env, HOME: t.home, USERPROFILE: t.home, SMARTER_COMPACT_STATE_DIR: t.state, ...extraEnv },
   });
 }
 

@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { trimContext, trimSettings } from "../plugin/lib/context-trim.mjs";
+import { closeSessions } from "../plugin/lib/session-db.mjs";
 
 const SID = "ses_system_release";
 const HEAD = "# Environment\nproject rules";
@@ -29,7 +30,10 @@ async function withHome(fn) {
     CONTEXT_TRIM_AT_TOKENS: "40000", CONTEXT_TRIM_TO_TOKENS: "20000", CONTEXT_CLEAR_KEEP_RESULTS: "0", CONTEXT_SCRATCHPAD: "0", CONTEXT_MASK_OBSERVATIONS: "0",
     CONTEXT_STANDING_INSTRUCTION: "0", CONTEXT_TRIM_MIN_GAIN_TOKENS: "0", CONTEXT_SYSTEM_KEEP_TOKENS: "2000",
     SMARTER_COMPACT_STATE_DIR: home, ...env }, home));
-  try { return await fn(send, home); } finally { fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 }); }
+  try { return await fn(send, home); } finally {
+    closeSessions();
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+  }
 }
 
 test("old system messages leave on a trim and recent results keep their room", async () => {
