@@ -36,11 +36,11 @@ Can the model find the sections of a README, CONTRIBUTING or AGENTS file that a 
 | Decider 4B | 0.838 (0.80–0.88) | 76% |
 | Decider 2B | 0.798 (0.76–0.83) | 66% |
 | Kev 0.8B | 0.722 (0.66–0.77) | 59% |
-| Laya | 0.673 | 41% |
+| [Laya](https://huggingface.co/ggml-org/Laya-GGUF) | 0.673 (0.62–0.73) | 41% |
 
-The pass mark adds one condition here: keep at least 90% of the needed sections. Nemotron passes, at 0.74 seconds a section.
+The pass mark adds one condition here: keep at least 90% of the needed sections. Only Nemotron chooses well enough. It takes 0.74 seconds a section, so about 15 seconds for a typical guide of 20 sections and 35 for our longest. That fails the waiting rule unless the scoring runs in the background, once per guide.
 
-**Then we checked whether it helps.** Without the guide in view after a trim, Haiku still passed 1,117 of 1,145 rule checks (97.6%) over four sessions. No setup could gain the 10 points our plan asked for, so we stopped before buying the sessions with a model. This says these tasks left no room for a benefit. A guide whose rule first matters late in a session is untested. [Plan and result](https://github.com/bcmyguest/smarter-compact/blob/main/bench/longrun/PLAN-guides.md).
+**Then we checked whether it helps.** With the guide shortened or dropped like any other old text after a trim, Haiku still passed 1,117 of 1,145 rule checks (97.6%) over four sessions. No setup could gain the 10 points our plan asked for, so we stopped before running sessions with a model. These sessions raised `CONTEXT_COMPRESS_OVER_TOKENS` to 7500 so that each guide arrived whole. The default of 4000 cuts the larger guides on first read, and we did not test that. This says these tasks left no room for a benefit. A guide whose rule first matters late in a session is untested. [Plan and result](https://github.com/bcmyguest/smarter-compact/blob/main/bench/longrun/PLAN-guides.md).
 
 ## If you want to test your own
 
@@ -62,7 +62,7 @@ What we ran into:
 
 - **Compare with simple rules first.** Putting longer pieces first costs nothing, and it beat five of the seven models on code.
 - **Memory grows with the input.** Kev 0.8B peaked at 9.1 GB and Kev 4B at 10.2 GB on long tool results. The Deciders added roughly 6 GB (2B) and 8 GB (4B). An 8 GB limit killed three servers. Set a hard limit so a long input cannot take down the machine.
-- **Handle blank answers.** Some answers come back as `null`: 4 of 699 for Kev 4B on code, 9 of 1,224 for Decider 4B, and 5 of 2,061 for Nemotron on guides.
+- **Handle blank answers.** Some answers come back as `null`: 4 of 699 for Kev 4B on code, 9 of 1,224 for Decider 4B on code, and 5 of 2,061 for Nemotron on guides.
 - **A model that loads may still not answer.** `llama-server` returned error 501 for Sage 0.8B and 2B and JevK5 2B. It also refused both Decider models, so we read their answers through a small adapter. Against the authors' own engine, the adapter flipped 1 of 37 yes/no answers on the 2B and 3 of 37 on the 4B.
 - **A hosted model sees your data.** It receives the tool output and the task.
 
@@ -72,4 +72,5 @@ What we ran into:
 - "Used later" is judged from the session: the agent may use a piece without a visible trace, or look at one it did not need.
 - Speeds come from one machine whose GPU was also serving another model. A free GPU will be faster.
 - Four requests failed outright (one for Kev 4B, three for Decider 4B). We counted the missing answers as neutral.
-- SWE-Pruner and Squeez choose their own wording and size, so we did not tune them on the 22. They failed on earlier cases, then got a second try with fuller questions on these 75. We ran both as published and did not retrain them.
+- Our script marks a run with failed requests as invalid, and we did not rerun Decider 4B. Perfect scores for its 9 missing answers would bring it to 0.658, still short of the 0.726 it needed.
+- SWE-Pruner and Squeez come with a fixed prompt format, so we did not tune them on the 22. Both first failed on an earlier, separate set of cases, where we had given them a vague question. We wrote fuller questions and scored those once on these 75. We did not retrain either model. With the vague question SWE-Pruner also failed on guides, at 0.678 (0.61–0.75); we did not try it there again.
