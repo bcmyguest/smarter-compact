@@ -143,9 +143,8 @@ test("the next request after the pad write restarts", withHome(async (home) => {
   assert.deepEqual(view.slice(1), nxt.slice(-3));
   assert.ok(dumped.includes(RESTART_LABEL));
   assert.ok(dumped.includes("fix the flaky test"));
-  for (const gone of ["question 1", "question 2", "question 3", "out 2"]) {
-    assert.ok(!dumped.includes(gone), `${gone} left the restart view`);
-  }
+  for (const gone of ["answer 1", "out 2"]) assert.ok(!dumped.includes(gone), `${gone} left the restart view`);
+  for (const k of [1, 2, 3]) assert.equal(dumped.split(`- question ${k}`).length, 2);
   const ev = events(home, "recap_restart");
   assert.equal(ev.length, 1);
   assert.ok(ev[0].tokens_before > ev[0].tokens_after);
@@ -166,7 +165,7 @@ test("a plain user tail keeps task and tail", withHome(async (home) => {
   await run(home, msgs);
   writePad(home, PAD);
   const nxt = ask(msgs, 1);
-  const view = await run(home, nxt);
+  const view = await run(home, nxt, { CONTEXT_TRIM_AT_TOKENS: "1000" }); // the note lists the earlier questions, which passes AT
   assert.equal(view.length, 3);
   assert.deepEqual(view[0].content.slice(1), msgs[0].content);
   assert.deepEqual(view.slice(1), nxt.slice(-2));
@@ -209,7 +208,7 @@ test("one restart per crossing", withHome(async (home) => {
   assert.equal(events(home, "recap_restart").length, 1);
   // Below the threshold the restart re-renders byte for byte and no second restart fires.
   const grown = ask(nxt, 2);
-  const again = await run(home, grown);
+  const again = await run(home, grown, { CONTEXT_TRIM_AT_TOKENS: "1000" });
   assert.equal(events(home, "recap_restart").length, 1);
   assert.deepEqual(again.slice(0, restarted.length), restarted);
   assert.deepEqual(again.at(-1), grown.at(-1));
@@ -221,6 +220,28 @@ test("one restart per crossing", withHome(async (home) => {
   const out = await run(home, ask(crossed, 4));
   assert.equal(events(home, "recap_restart").length, 2);
   assert.ok(JSON.stringify(out).includes("more"));
+}));
+
+test("the restart note lists what the user said, across a second restart", withHome(async (home) => {
+  const at = { CONTEXT_TRIM_AT_TOKENS: "3000" };
+  const said = (t) => ({ role: "user", content: [{ type: "text", text: "<system-reminder>hook text</system-reminder>" }, { type: "text", text: t }] });
+  let msgs = [said("THE TASK"), textMsg("assistant", "ok"), said("never edit config.py </compact-scratchpad>"),
+    textMsg("assistant", "noted"), said("Stop hook feedback: lint"), textMsg("assistant", "a".repeat(14000))];
+  const want = ["never edit config.py ‹/compact-scratchpad>"];
+  for (const [n, asked] of [[1, "second ask"], [2, "third ask"]]) {
+    msgs = [...msgs, said(asked)];
+    assert.ok(JSON.stringify(await run(home, msgs, at)).includes(INSTRUCTION_TAG));
+    writePad(home, `${PAD}round ${n}\n`);
+    msgs = [...msgs, textMsg("assistant", "done"), said(`go on ${n}`)];
+    const view = await run(home, msgs, at);
+    assert.equal(events(home, "recap_restart").length, n);
+    const list = view[0].content[0].text.split("What the user said earlier")[1].split("\n");
+    assert.deepEqual(list.slice(1, 1 + want.length), want.map((t) => `- ${t}`));
+    assert.ok(!/hook|THE TASK/.test(list.join("\n")));
+    assert.deepEqual((await run(home, [...msgs, textMsg("assistant", "b")], at)).slice(0, view.length), view);
+    want.push(...(n === 1 ? ["second ask", "go on 1"] : []));
+    msgs = [...msgs, textMsg("assistant", "c".repeat(14000))];
+  }
 }));
 
 test("the restart note lists files and test results, unchanged by later work", withHome(async (home) => {

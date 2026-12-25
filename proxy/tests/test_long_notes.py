@@ -244,7 +244,9 @@ class LongNotesTests(Base):
         view = self.restart_after(msgs)
         self.assertEqual(view[1], FIX_Y)
         self.assertEqual(len(view), 4)
-        self.assertNotIn("answered long ago", json.dumps(view))
+        # The answered one is in the note's list only.
+        self.assertEqual(json.dumps(view).count("answered long ago"), 1)
+        self.assertIn("(still applies unless they changed it):\\n- answered long ago\\n", json.dumps(view[0]))
 
     def test_a_restart_keeps_user_text_sent_with_a_tool_result_but_no_reminder(self):
         def noted(k, text):

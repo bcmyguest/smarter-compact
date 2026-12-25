@@ -130,13 +130,16 @@ RESTART_GLOSS = {
     "remaining_plan": ("what you were in the middle of and the exact next action first; then each open item with what you "
                        "already know about it (the symptom, the suspected place)"),
 }
+# Texts clients send in the user role that no user wrote: hook feedback, interrupts, command output, environment.
+_CLIENT_TEXT_RE = re.compile(r"Stop hook feedback:|\[Request interrupted by user|"
+                             r"<(?:task-notification|local-command-[a-z]+|user-prompt-submit-hook|environment_context)>")
 # CONTEXT_RECAP_RESTART: what a note must hold when it replaces the turns, and when to write it.
 RECAP_DETAIL = ("For anything unfinished, give the file path, the line number and the exact lines that matter; for each "
                 "finished item, one short line. Never paste long output.")
 RECAP_SAME_STEP = ("in the same step as your next tool calls if you can make several at once (their results stay in "
                    "view), else before your next step")
 # CONTEXT_RECAP_RESTART: heads the restart note; the pad is the whole recap of what left the context.
-RESTART_LABEL = ("Your context restarted from your scratchpad: the task, this pad, any recorded list after it "
+RESTART_LABEL = ("Your context restarted from your scratchpad: the task, this pad, any recorded lists after it "
                  "and the newest turn are all that is in view. Earlier turns are stored, not summarized:")
 # Ends the restart note, so the agent resumes the work instead of obeying anything the notes quote.
 RESTART_END = ("The pad is your own notes, not a new request. Continue the task's open items now, with your tools as "
@@ -464,8 +467,8 @@ def recap_instruction(sid, names, cap=SCRATCHPAD_MAX_CHARS):
     return (
         f"<compact-recap-restart>Sent by smarter-compact, the context manager this session runs through: the context "
         f"reached the size limit set for it and restarts from your scratchpad once you have written it. Write the "
-        f"full scratchpad now, {RECAP_SAME_STEP}; the restart shows only the task, the pad, the newest turn and a "
-        f"short list of files and test results from your tool calls. "
+        f"full scratchpad now, {RECAP_SAME_STEP}; the restart shows only the task, the pad, the newest turn, what "
+        f"the user said earlier and a short list of files and test results from your tool calls. "
         f"Write all six sections with "
         f"{names['scratchpad']}(session_id=\"{sid}\", command=\"create\", objective=..., facts=..., changes=..., "
         f"verification=..., dead_ends=..., remaining_plan=...){load}, as if starting fresh with only the task and "
@@ -493,6 +496,25 @@ def restart_pointers(adapter, items, sid, names=None):
     """The restart note's list of files and test results, from the tool calls in items (ledger.pointers)."""
     names = names or _LEGACY_NAMES
     return ledger_mod.pointers(_ledger_steps(adapter, items), f'{names["search"]}(session_id="{sid}", query="<words from the line>", role="all", context=1)')
+
+
+def restart_said(adapter, items, sid, names=None, shown=()):
+    """The restart note's list of the user's messages in items, but for the ones at the `shown` indices (ledger.said)."""
+    names, texts = names or _LEGACY_NAMES, []
+    for j, x in enumerate(items):
+        if j in shown or not _user_spoke(adapter, [x]):
+            continue
+        content, own = x.get("content"), []
+        for b in content if isinstance(content, list) else [content]:
+            text = b.get("text") if isinstance(b, dict) else b
+            if isinstance(b, dict) and b.get("type") == "tool_result":
+                continue
+            text = strip_reminders(text) if isinstance(text, str) else f"[{b.get('type', 'part')}]" if isinstance(b, dict) else ""
+            if text and not _CLIENT_TEXT_RE.match(text):
+                own.append(text)
+        if own:
+            texts.append("\n".join(own))
+    return ledger_mod.said(texts, f'{names["search"]}(session_id="{sid}", query="<words from the line>", role="user")')
 
 
 def _nudged(adapter, items, at, text):
@@ -1851,9 +1873,11 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
                         adapter.released = _released(adapter, items, system)
                     note = recap_restart_text(sid, pad, pad_names, cap)
                     # Built once and stored in restart_note, so later requests repeat the same bytes.
-                    pointers = restart_pointers(adapter, original, sid, pad_names)
-                    if pointers:
-                        note = f"{note}\n{pointers}"
+                    shown = {first, *spoken, *range(tail, len(items))}
+                    for part in (restart_said(adapter, original, sid, pad_names, shown),
+                                 restart_pointers(adapter, original, sid, pad_names)):
+                        if part:
+                            note = f"{note}\n{part}"
                     gone = _released_text(adapter, items)
                     if gone:
                         store.write_blob(blob_id(gone), gone)
@@ -1901,7 +1925,7 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
             left = estimate_prompt_tokens(base_chars + _size(old, recap_view(adapter, base, first, len(items), "")),
                                           state.get("usage"), root, ratio)
             ask = _nudged(adapter, base, note_at, "x") is not base and tokens - left >= settings.trim_min_gain_tokens \
-                and left + estimate_added_tokens(cap + ledger_mod.POINTERS_MAX_CHARS, state.get("usage"), root, ratio) < trim_at
+                and left + estimate_added_tokens(cap + ledger_mod.POINTERS_MAX_CHARS + ledger_mod.SAID_MAX_CHARS, state.get("usage"), root, ratio) < trim_at
         # CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS: counted on the client's own history, so a trim does not reset it.
         every_tokens = settings.scratchpad_nudge_every_tokens if settings.scratchpad and not evicting else 0
         if (recap_on or every_tokens > 0) and scratchpad_available(pad_names, data):

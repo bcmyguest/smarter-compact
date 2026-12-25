@@ -59,6 +59,10 @@ export const LEDGER_HEAD = "[smarter-compact ledger, from your tool calls: curre
 export const POINTERS_MAX_CHARS = 2000;
 const POINTERS_MAX_RANGES = 6;
 const POINTER_MAX_CHARS = 160;
+/** The restart note's list of what the user said: its size, and the least a message is cut to (ledger.SAID_MAX_CHARS). */
+export const SAID_MAX_CHARS = 2000;
+const SAID_MIN_CHARS = 60;
+const SAID_HEAD = "What the user said earlier, word for word (still applies unless they changed it):";
 const READ_TOOLS = new Set(["read", "read_file", "view"]);
 const LEDGER_WRITE_TOOLS = new Set(["edit", "write", "multiedit", "notebookedit", "write_file", "create_file"]);
 const PATCH_TOOLS = new Set(["apply_patch", "patch"]);
@@ -617,10 +621,16 @@ export function ledgerBlock(state, reserve = 0) {
 }
 
 /** A path or command as one line no longer than POINTER_MAX_CHARS, cut in the middle, that opens no tag (ledger._one_line). */
-function oneLine(value) {
-  const text = strip(value.replace(BLANK_RE, " "), " ").replace(TAG_OPEN_RE, "‹");
-  const half = POINTER_MAX_CHARS / 2;
-  return cpLen(text) <= POINTER_MAX_CHARS ? text : `${cpSlice(text, 0, half)}…${cpSlice(text, cpLen(text) - half + 1)}`;
+const oneLine = (value) => cut(inert(value), POINTER_MAX_CHARS, "…");
+
+/** value on one line, opening no tag and no marker of ours (ledger._inert). */
+const inert = (value) => strip(value.replace(BLANK_RE, " "), " ").replace(TAG_OPEN_RE, "‹");
+
+/** text, or its start and end around mark when it is longer than limit (ledger._cut). */
+function cut(text, limit, mark) {
+  const half = Math.floor(limit / 2);
+  const size = cpLen(text);
+  return size <= limit ? text : `${cpSlice(text, 0, half)}${mark}${cpSlice(text, size - limit + half + mark.length)}`;
 }
 
 /** A test run's result in words; its output is never quoted (ledger._verdict). */
@@ -822,6 +832,29 @@ function recorded(steps) {
     }
   }
   return { written, reads, runs: [...runs.values()] };
+}
+
+/** The restart note's list of the user's messages, oldest first, at most SAID_MAX_CHARS; "" for none (ledger.said). */
+export function said(texts, search) {
+  const lines = texts.map(inert);
+  if (!lines.length) return "";
+  const foot = (hidden) => `([…] marks a cut.${hidden ? ` Later messages not shown: ${hidden}.` : ""} Full text: ${search})`;
+  let room = SAID_MAX_CHARS - cpLen(SAID_HEAD) - 1 - cpLen(foot(lines.length));
+  let left = room - 3 * lines.length;
+  let limit = null;
+  for (const [k, size] of lines.map(cpLen).sort((a, b) => a - b).entries()) {
+    const share = Math.floor(left / (lines.length - k));
+    if (size > share) { limit = Math.max(share, SAID_MIN_CHARS); break; }
+    left -= size;
+  }
+  const out = [SAID_HEAD];
+  for (const text of lines) {
+    const line = `- ${limit === null ? text : cut(text, limit, " […] ")}`;
+    if (cpLen(line) + 1 > room) break;
+    out.push(line);
+    room -= cpLen(line) + 1;
+  }
+  return (limit === null ? out : [...out, foot(lines.length + 1 - out.length)]).join("\n");
 }
 
 /** The restart note's pointer list for steps (walk's), at most POINTERS_MAX_CHARS; "" when it lists nothing (ledger.pointers). */

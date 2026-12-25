@@ -26,6 +26,10 @@ LEDGER_HEAD = ("[smarter-compact ledger, from your tool calls: current = unchang
 POINTERS_MAX_CHARS = 2000
 POINTERS_MAX_RANGES = 6
 POINTER_MAX_CHARS = 160
+# The restart note's list of what the user said: its size, and the least a message is cut to.
+SAID_MAX_CHARS = 2000
+SAID_MIN_CHARS = 60
+SAID_HEAD = "What the user said earlier, word for word (still applies unless they changed it):"
 READ_TOOLS = ("read", "read_file", "view")
 LEDGER_WRITE_TOOLS = WRITE_TOOLS + ("write_file", "create_file")
 PATCH_TOOLS = ("apply_patch", "patch")
@@ -399,9 +403,18 @@ def block(state, reserve=0):
 
 def _one_line(text):
     """A path or command as one line no longer than POINTER_MAX_CHARS, cut in the middle, that opens no tag."""
-    text = _TAG_OPEN_RE.sub("‹", _BLANK_RE.sub(" ", text).strip(" "))
-    half = POINTER_MAX_CHARS // 2
-    return text if len(text) <= POINTER_MAX_CHARS else f"{text[:half]}…{text[1 - half:]}"
+    return _cut(_inert(text), POINTER_MAX_CHARS, "…")
+
+
+def _inert(text):
+    """text on one line, opening no tag and no marker of ours."""
+    return _TAG_OPEN_RE.sub("‹", _BLANK_RE.sub(" ", text).strip(" "))
+
+
+def _cut(text, limit, mark):
+    """text, or its start and end around mark when it is longer than limit."""
+    half = limit // 2
+    return text if len(text) <= limit else f"{text[:half]}{mark}{text[len(text) - limit + half + len(mark):]}"
 
 
 def _verdict(text, is_error):
@@ -603,6 +616,34 @@ def _recorded(steps):
             runs[key] = (f", one result for {several} runs" if several != 1 else "", _verdict(text, is_error),
                          sum(written.values()))
     return {"written": written, "reads": reads, "runs": runs}
+
+
+def said(texts, search):
+    """The restart note's list of the user's messages, oldest first, at most SAID_MAX_CHARS; "" for none. Over that, the
+    longest are cut first, then the newest left out, so a later restart still lists what an earlier one did."""
+    lines = [_inert(t) for t in texts]
+    if not lines:
+        return ""
+
+    def foot(hidden):
+        return f"([…] marks a cut.{f' Later messages not shown: {hidden}.' if hidden else ''} Full text: {search})"
+
+    room = SAID_MAX_CHARS - len(SAID_HEAD) - 1 - len(foot(len(lines)))
+    left, limit = room - 3 * len(lines), None
+    for k, size in enumerate(sorted(len(line) for line in lines)):
+        share = left // (len(lines) - k)
+        if size > share:
+            limit = max(share, SAID_MIN_CHARS)
+            break
+        left -= size
+    out = [SAID_HEAD]
+    for line in lines:
+        line = f"- {line if limit is None else _cut(line, limit, ' […] ')}"
+        if len(line) + 1 > room:
+            break
+        out.append(line)
+        room -= len(line) + 1
+    return "\n".join(out if limit is None else [*out, foot(len(lines) + 1 - len(out))])
 
 
 def pointers(steps, search):
