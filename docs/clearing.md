@@ -112,7 +112,26 @@ Measured offline on `tb21-h55-inputs` and `tb21-h55-reuse` (48 trials) at `6000`
 
 ## Error results (`CONTEXT_KEEP_ERRORS`)
 
-On by default (`3`); `0` turns it off. With `K` > 0, each trim records the call ids of the K newest error tool results of at most 2,000 characters (`KEEP_ERRORS_MAX_CHARS`) the view still shows whole (thread key `keep_errors`); a longer error is cleared and masked as usual, so one large error never holds the view over its target. Clearing, observation masking and input clearing leave those results and their calls' inputs whole until the next trim, which records a new set. A result already cleared stays cleared, so the set only moves forward and requests between trims render the same bytes. A result counts as an error when its block says so (Anthropic `is_error`, an OpenCode 2 `error` result) or a line of it starts with `Exit code N` (N ≠ 0), `Traceback (most recent call last)`, `<Name>Error: ` / `<Name>Exception: `, `FAILED`, `FAIL`, `ERROR` or `error: `, or contains `command not found` or `No such file or directory`. Results are cleared on the Anthropic route and in the OpenCode 2 / Pi plugin, so those are where this applies. A trim may still drop the turn that holds an error.
+On by default (`3`); `0` turns it off. With `K` > 0, each trim records the call ids of the K newest error tool results of at most 2,000 characters (`KEEP_ERRORS_MAX_CHARS`) the view still shows whole (thread key `keep_errors`); a longer error is cleared and masked as usual, so one large error never holds the view over its target. Clearing, observation masking and input clearing leave those results and their calls' inputs whole until the next trim, which records a new set. A result already cleared stays cleared, so the set only moves forward and requests between trims render the same bytes. A result counts as an error when its block says so (Anthropic `is_error`, an OpenCode 2 `error` result) or a line of it starts with `Exit code N` (N ≠ 0), `Traceback (most recent call last)`, `<Name>Error: ` / `<Name>Exception: `, `FAILED`, `FAIL`, `ERROR` or `error: `, or contains `command not found` or `No such file or directory`. Results are cleared on the Anthropic route and in the OpenCode 2 / Pi plugin, so those are where this applies. A trim may still drop the turn that holds an error. Test runs follow [their own rule](#test-runs-context_test_outcomes).
+
+## Test runs (`CONTEXT_TEST_OUTCOMES`)
+
+On by default; `0` turns it off. A finished test run rarely matters beyond its outcome, so the placeholder of a cleared run keeps it:
+
+```text
+[smarter-compact: tool output cleared to save context; smart_compact_get(id="<id>") returns it]
+Test outcome: Exit code 1; 2 failed, 3 passed in 0.10s; FAILED tests/a.py::t2
+```
+
+- The outcome holds the runner's own summary lines. A failed run adds the names of its failing tests.
+- It is at most 300 characters. `… N more` counts what is left out, and failures come before packages that passed.
+- Every part is copied from the output. A pass is never inferred.
+- It reads pytest, unittest, go test, cargo test, jest, vitest, `node --test` and Maven. Any other output gets the plain placeholder.
+- It depends only on the result's text, so later requests render the same bytes.
+
+One failed run stays whole: the newest one whose command has not passed since. Two commands are the same when their text matches, spaces aside. Each trim decides this and records the call id (thread key `keep_test`), so nothing changes between trims. The run is cleared like any other when the view would not fit the trim target with it whole.
+
+`CONTEXT_KEEP_ERRORS` skips test runs while this is on, so older failed runs keep only their outcome. Like that setting, it applies on the Anthropic route and in the OpenCode 2 / Pi plugin.
 
 ## Getting a result back
 

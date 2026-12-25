@@ -26,6 +26,27 @@ const LOG_SIGNATURE_RE = new RegExp("^=+ (?:test session starts|FAILURES|ERRORS|
   + "|^test result: (?:ok|FAILED)\\.|^[ \\t]*Compiling [^ ]+ v[0-9]|^error\\[E[0-9]{4}\\]|^make(?:\\[[0-9]+\\])?: "
   + "|^[^ \\t:]+:[0-9]+:[0-9]+: (?:fatal )?(?:error|warning):|error TS[0-9]+:|^\\[(?:INFO|ERROR)\\] (?:BUILD|Tests run:)"
   + "|^BUILD (?:SUCCESSFUL|FAILED) in |^> Task :|^npm ERR!");
+// compress.py OUTCOME_* and run_outcome patterns (CONTEXT_TEST_OUTCOMES).
+export const OUTCOME_MAX_CHARS = 300;
+const OUTCOME_ITEM_MAX_CHARS = 120;
+const COUNT = "[0-9]+ (?:subtests )?(?:failed|passed|skipped|deselected|xfailed|xpassed|warnings?|errors?|rerun)";
+const SUMMARY_RE = new RegExp(`^=* ?(?:no tests ran|${COUNT}(?:, ${COUNT})*) in [0-9.]+s(?: \\([^)]*\\))? ?=*$`
+  + "|^Ran [0-9]+ tests? in [0-9.]+s$"
+  + "|^(?:ok|FAIL)[ \\t]+[^ \\t]+[ \\t]+(?:[0-9.]+s|\\(cached\\)|\\[(?:build|setup) failed\\])(?:[ \\t][^\\n]*)?$"
+  + "|^test result: (?:ok|FAILED)\\. [0-9]+ passed; [^\\n]*$"
+  + "|^(?:Tests|Test Suites): +[0-9][^\\n]* total$"
+  + "|^(?:Test Files|Tests) +[0-9]+ (?:failed|passed|skipped|todo)(?: \\| [0-9]+ [a-z]+)* \\([0-9]+\\)$"
+  + "|^[ℹ#] (?:(?:tests|pass|fail) [0-9]+|cancelled [1-9][0-9]*)$"
+  + "|^\\[(?:INFO|WARNING|ERROR)\\] Tests run: [0-9]+, Failures: [0-9]+, Errors: [0-9]+, Skipped: [0-9]+$");
+const VERDICT_RE = /^(?:OK|FAILED|NO TESTS RAN)(?: \([a-z0-9=, ]+\))?$/;
+const EXIT_CODE_RE = /^Exit code [1-9][0-9]*$/;
+const FAILED_RE = /[1-9][0-9]* (?:failed|errors?)|FAILED|^FAIL|fail [1-9]|cancelled [1-9]|(?:Failures|Errors): [1-9]/;
+const PASSED_RE = /[1-9][0-9]* passed|^OK|^ok(?![^\n]*no tests to run)|pass [1-9]|Tests run: [1-9]/;
+const FAILED_TEST_RE = new RegExp("^((?:FAILED|ERROR) [^ ]+\\.py(?:::[^\\n]+?)?)(?: - [^\\n]*)?$"
+  + "|^((?:FAIL|ERROR): [^ ]+ \\([^)]+\\))|^(--- FAIL: [^ ]+)|^(test [^\\n]+ \\.\\.\\. FAILED)$|^(● (?!Console$)[^\\n]+)$"
+  + "|^(FAIL +(?:\\|[^|]+\\| )?[^ ]+\\.[cm]?[jt]sx?(?: > [^\\n]+)?)"
+  + "|^(✖ (?!failing tests:$)[^\\n]+?)(?: \\([0-9.]+ms\\))?$|^(not ok [0-9]+ - [^\\n]+)$");
+const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g;
 // ledger.py constants.
 export const LEDGER_MAX_CHARS = 1500;
 const LEDGER_MAX_MODIFIED = 12;
@@ -171,6 +192,52 @@ export function readOnly(command) {
   }
   if (words.length) simple.push(words);
   return simple.length > 0 && simple.every(simpleReadOnly);
+}
+
+/** [outcome, failed, passed] of a test run's output, else null; same text as compress.run_outcome. */
+export function runOutcome(text) {
+  let summary = [];
+  const names = [];
+  const exits = [];
+  let ran = false;
+  let bareFail = false;
+  for (const raw of (text.includes("\x1b") ? text.replace(ANSI_RE, "") : text).split("\n")) {
+    const full = raw.replace(/\r+$/, "");
+    const line = full.slice(full.lastIndexOf("\r") + 1).replace(/^[ \t]+|[ \t]+$/g, "");
+    if (!line) continue;
+    if (SUMMARY_RE.test(line) || (ran && VERDICT_RE.test(line))) {
+      summary.push(line);
+      ran = line.startsWith("Ran ");
+    } else if (EXIT_CODE_RE.test(line)) exits.push(line);
+    else if (line === "FAIL") bareFail = true;
+    else {
+      const m = FAILED_TEST_RE.exec(line);
+      if (m) names.push(m.slice(1).find(Boolean));
+    }
+  }
+  if (!summary.length) return null;
+  if (bareFail && !summary.some((s) => FAILED_RE.test(s))) exits.push("FAIL");
+  const failed = exits.length > 0 || summary.some((s) => FAILED_RE.test(s));
+  const passed = !failed && summary.some((s) => PASSED_RE.test(s));
+  if (failed) {
+    // Lines of packages that passed come last, so the cap never hides a failure behind them.
+    const fine = (s) => s.startsWith("ok") || s.startsWith("test result: ok");
+    summary = [...exits, ...summary.filter((s) => !fine(s)), ...names, ...summary.filter(fine)];
+  }
+  const items = [...new Set(summary.map((s) => s.replace(/[ \t]+/g, " ").replace(/^[= ]+|[= ]+$/g, "")))];
+  const out = [];
+  let used = 0;
+  for (const whole of items) {
+    const item = cpLen(whole) <= OUTCOME_ITEM_MAX_CHARS ? whole : `${cpSlice(whole, 0, OUTCOME_ITEM_MAX_CHARS - 1)}…`;
+    // 16 characters stay free for the count of what is left out.
+    if (used + cpLen(item) + 2 > OUTCOME_MAX_CHARS - 16) {
+      out.push(`… ${items.length - out.length} more`);
+      break;
+    }
+    out.push(item);
+    used += cpLen(item) + 2;
+  }
+  return [out.join("; "), failed, passed];
 }
 
 /** Whether a line of text looks like test or build output (compress.is_log). */

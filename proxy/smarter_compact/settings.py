@@ -170,6 +170,8 @@ class Settings:
     log_reduce_over_chars: int = 6000
     # The K newest error tool results stay whole through trim clearing and masking; 0 is off (CONTEXT_KEEP_ERRORS).
     keep_errors: int = 3
+    # A cleared test run keeps its outcome, and the newest unresolved failed one stays whole; 0 is off (CONTEXT_TEST_OUTCOMES).
+    test_outcomes: bool = True
     trim_at_tokens: int = DEFAULT_TRIM_AT_TOKENS
     # MODEL_TRIM_AT_TOKENS picks the threshold, trim_at_tokens being the fallback (CONTEXT_TRIM_AT_TOKENS unset).
     trim_at_by_model: bool = False
@@ -273,6 +275,7 @@ class Settings:
                                                 DEFAULT_STRIP_REASONING_MIN_TOKENS), 0),
             log_reduce_over_chars=max(_int(env, "CONTEXT_LOG_REDUCE_OVER_CHARS", 6000), 0),
             keep_errors=max(_int(env, "CONTEXT_KEEP_ERRORS", 3), 0),
+            test_outcomes=_flag(env, "CONTEXT_TEST_OUTCOMES"),
             trim_at_tokens=_int(env, "CONTEXT_TRIM_AT_TOKENS", DEFAULT_TRIM_AT_TOKENS),
             trim_at_by_model=_int(env, "CONTEXT_TRIM_AT_TOKENS", None) is None,
             trim_to_tokens=_positive_int(env, "CONTEXT_TRIM_TO_TOKENS", DEFAULT_TRIM_TO_TOKENS),

@@ -1,0 +1,82 @@
+[
+ {
+  "name": "pytest failed",
+  "text": "Exit code 1\n============================= test session starts ==============================\nplatform linux -- Python 3.13.13, pytest-9.1.1, pluggy-1.6.0\nrootdir: /repo/py\nplugins: rich-0.2.0, anyio-4.14.2, clarity-1.0.1, sugar-1.1.1, cov-7.1.0, xdist-3.8.0\ncollected 2 items\n\ntest_a.py F.                                                             [100%]\n\n=================================== FAILURES ===================================\n__________________________________ T.test_bad __________________________________\n\nself = <test_a.T testMethod=test_bad>\n\n>   def test_bad(self): self.assertEqual(1, 2)\n                        ^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError: 1 != 2\n\ntest_a.py:4: AssertionError\n=========================== short test summary info ============================\nFAILED test_a.py::T::test_bad - AssertionError: 1 != 2\n========================= 1 failed, 1 passed in 0.04s ==========================\n",
+  "placeholder": "[smarter-compact: tool output cleared to save context; smart_compact_get(id=\"1eb93bfb552ee5d3\") returns it]\nTest outcome: Exit code 1; 1 failed, 1 passed in 0.04s; FAILED test_a.py::T::test_bad"
+ },
+ {
+  "name": "pytest quiet colored failed",
+  "text": "\u001b[31mF\u001b[0m\u001b[32m.\u001b[0m\u001b[31m                                                                       [100%]\u001b[0m\n=================================== FAILURES ===================================\n\u001b[31m\u001b[1m__________________________________ T.test_bad __________________________________\u001b[0m\n\nself = <test_a.T testMethod=test_bad>\n\n>   \u001b[0m\u001b[94mdef\u001b[39;49;00m\u001b[90m \u001b[39;49;00m\u001b[92mtest_bad\u001b[39;49;00m(\u001b[96mself\u001b[39;49;00m): \u001b[96mself\u001b[39;49;00m.assertEqual(\u001b[94m1\u001b[39;49;00m, \u001b[94m2\u001b[39;49;00m)\u001b[90m\u001b[39;49;00m\n                        ^^^^^^^^^^^^^^^^^^^^^^\u001b[90m\u001b[39;49;00m\n\u001b[1m\u001b[31mE   AssertionError: 1 != 2\u001b[0m\n\n\u001b[1m\u001b[31mtest_a.py\u001b[0m:4: AssertionError\n\u001b[36m\u001b[1m=========================== short test summary info ============================\u001b[0m\n\u001b[31mFAILED\u001b[0m test_a.py::\u001b[1mT::test_bad\u001b[0m - AssertionError: 1 != 2\n\u001b[31m\u001b[31m\u001b[1m1 failed\u001b[0m, \u001b[32m1 passed\u001b[0m\u001b[31m in 0.06s\u001b[0m\u001b[0m\n",
+  "placeholder": "[smarter-compact: tool output cleared to save context; smart_compact_get(id=\"7483a5c83412b989\") returns it]\nTest outcome: 1 failed, 1 passed in 0.06s; FAILED test_a.py::T::test_bad"
+ },
+ {
+  "name": "pytest passed",
+  "text": "...................................................................... [100%]\n=============================== warnings summary ===\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\nw\n34 passed, 2 warnings in 75.32s (0:01:15)\n",
+  "placeholder": "[smarter-compact: tool output cleared to save context; smart_compact_get(id=\"949df4568db0c4ba\") returns it]\nTest outcome: 34 passed, 2 warnings in 75.32s (0:01:15)"
+ },
+ {
+  "name": "unittest failed",
+  "text": "F.\n======================================================================\nFAIL: test_bad (test_a.T.test_bad)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/repo/py/test_a.py\", line 4, in test_bad\n    def test_bad(self): self.assertEqual(1, 2)\n                        ~~~~~~~~~~~~~~~~^^^^^^\nAssertionError: 1 != 2\n\n----------------------------------------------------------------------\nRan 2 tests in 0.002s\n\nFAILED (failures=1)\n",
+  "placeholder": "[smarter-compact: tool output cleared to save context; smart_compact_get(id=\"b5da1d2c45e99a36\") returns it]\nTest outcome: Ran 2 tests in 0.002s; FAILED (failures=1); FAIL: test_bad (test_a.T.test_bad)"
+ },
+ {
+  "name": "unittest passed",
+  "text": "test_a (m.T.test_a) ... ok\ntest_a (m.T.test_a) ... ok\ntest_a (m.T.test_a) ... ok\ntest_a (m.T.test_a) ... ok\ntest_a (m.T.test_a) ... ok\ntest_a (m.T.test_a) ... ok\ntest_a (m.T.test_a) ... ok\ntest_a (m.T.test_a) ... ok\ntest_a (m.T.test_a) ... ok\ntest_a (m.T.test_a) ... ok\n\n----------------------------------------------------------------------\nRan 12 tests in 0.003s\n\nOK (skipped=2)\n",
+  "placeholder": "[smarter-compact: tool output cleared to save context; smart_compact_get(id=\"c0f4713efe776745\") returns it]\nTest outcome: Ran 12 tests in 0.003s; OK (skipped=2)"
+ },
+ {
+  "name": "node failed",
+  "text": "✔ adds up (1.116842ms)\n▶ suite\n  ✖ bad one (1.265905ms)\n✖ suite (1.742305ms)\nℹ tests 2\nℹ suites 1\nℹ pass 1\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 95.337056\n\n✖ failing tests:\n\ntest at node/a.test.mjs:2:54\n✖ bad one (1.265905ms)\n  AssertionError [ERR_ASSERTION]: 1 == 2\n      at TestContext.<anonymous> (file:///repo/node/a.test.mjs:2:83)\n      at Test.runInAsyncScope (node:async_hooks:226:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.start (node:internal/test_runner/test:1262:17)\n      at node:internal/test_runner/test:1903:71\n      at node:internal/per_context/primordials:505:82\n      at new Promise (<anonymous>)\n      at new SafePromise (node:internal/per_context/primordials:479:3)\n      at node:internal/per_context/primordials:505:9\n      at Array.map (<anonymous>) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: 1,\n    expected: 2,\n    operator: '==',\n    diff: 'simple'\n  }\n",
+  "placeholder": "[smarter-compact: tool output cleared to save context; smart_compact_get(id=\"3074e01b46f4133e\") returns it]\nTest outcome: ℹ tests 2; ℹ pass 1; ℹ fail 1; ✖ bad one; ✖ suite"
+ },
+ {
+  "name": "node tap failed",
+  "text": "TAP version 13\n# Subtest: adds up\nok 1 - adds up\n  ---\n  duration_ms: 1.343762\n  type: 'test'\n  ...\n# Subtest: suite\n    # Subtest: bad one\n    not ok 1 - bad one\n      ---\n      duration_ms: 1.518492\n      type: 'test'\n      location: '/repo/node/a.test.mjs:2:54'\n      failureType: 'testCodeFailure'\n      error: '1 == 2'\n      code: 'ERR_ASSERTION'\n      name: 'AssertionError'\n      expected: 2\n      actual: 1\n      operator: '=='\n      stack: |-\n        TestContext.<anonymous> (file:///repo/node/a.test.mjs:2:83)\n        Test.runInAsyncScope (node:async_hooks:226:14)\n        Test.run (node:internal/test_runner/test:1402:25)\n        Test.start (node:internal/test_runner/test:1262:17)\n        node:internal/test_runner/test:1903:71\n        node:internal/per_context/primordials:505:82\n        new Promise (<anonymous>)\n        new SafePromise (node:internal/per_context/primordials:479:3)\n        node:internal/per_context/primordials:505:9\n        Array.map (<anonymous>)\n      ...\n    1..1\nnot ok 2 - suite\n  ---\n  duration_ms: 2.014531\n  type: 'suite'\n  location: '/repo/node/a.test.mjs:2:28'\n  failureType: 'subtestsFailed'\n  error: '1 subtest failed'\n  code: 'ERR_TEST_FAILURE'\n  ...\n1..2\n# tests 2\n# suites 1\n# pass 1\n# fail 1\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 102.262737\n",
+  "placeholder": "[smarter-compact: tool output cleared to save context; smart_compact_get(id=\"19a75b36e5915b27\") returns it]\nTest outcome: # tests 2; # pass 1; # fail 1; not ok 1 - bad one; not ok 2 - suite"
+ },
+ {
+  "name": "node passed",
+  "text": "✔ adds up (0.5ms)\n✔ adds up (0.5ms)\n✔ adds up (0.5ms)\n✔ adds up (0.5ms)\n✔ adds up (0.5ms)\n✔ adds up (0.5ms)\n✔ adds up (0.5ms)\n✔ adds up (0.5ms)\n✔ adds up (0.5ms)\n✔ adds up (0.5ms)\n✔ adds up (0.5ms)\n✔ adds up (0.5ms)\n✔ adds up (0.5ms)\n✔ adds up (0.5ms)\n✔ adds up (0.5ms)\n✔ adds up (0.5ms)\n✔ adds up (0.5ms)\n✔ adds up (0.5ms)\n✔ adds up (0.5ms)\n✔ adds up (0.5ms)\nℹ tests 20\nℹ suites 0\nℹ pass 20\nℹ fail 0\nℹ cancelled 0\n",
+  "placeholder": "[smarter-compact: tool output cleared to save context; smart_compact_get(id=\"3f0eb03a4ff5eae8\") returns it]\nTest outcome: ℹ tests 20; ℹ pass 20; ℹ fail 0"
+ },
+ {
+  "name": "cargo failed",
+  "text": "   Compiling x v0.1.0 (/repo/rs)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.36s\n     Running unittests src/lib.rs (target/debug/deps/x-33bcdc980c9b59c3)\n\nrunning 2 tests\ntest bad ... FAILED\ntest good ... ok\n\nfailures:\n\n---- bad stdout ----\n\nthread 'bad' (3333736) panicked at src/lib.rs:2:19:\nx\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\nfailures:\n    bad\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nerror: test failed, to rerun pass `--lib`\n",
+  "placeholder": "[smarter-compact: tool output cleared to save context; smart_compact_get(id=\"474ddf4d30395fff\") returns it]\nTest outcome: test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s; test bad ... FAILED"
+ },
+ {
+  "name": "jest failed",
+  "text": "FAIL src/a.test.js\n  ● Math › adds\n\n    expect(received).toBe(expected)\n    at x\n    at x\n    at x\n    at x\n    at x\n    at x\n    at x\n    at x\n    at x\n    at x\n    at x\n    at x\n    at x\n    at x\n    at x\n    at x\n    at x\n    at x\n    at x\n    at x\n\nTest Suites: 1 failed, 2 passed, 3 total\nTests:       1 failed, 10 passed, 11 total\nTime:        1.2 s\n",
+  "placeholder": "[smarter-compact: tool output cleared to save context; smart_compact_get(id=\"0c359edf0ffebf16\") returns it]\nTest outcome: Test Suites: 1 failed, 2 passed, 3 total; Tests: 1 failed, 10 passed, 11 total; FAIL src/a.test.js; ● Math › adds"
+ },
+ {
+  "name": "vitest failed",
+  "text": " FAIL  src/a.test.ts > math > adds\nAssertionError: expected 1 to be 2\n  at x\n  at x\n  at x\n  at x\n  at x\n  at x\n  at x\n  at x\n  at x\n  at x\n  at x\n  at x\n  at x\n  at x\n  at x\n  at x\n  at x\n  at x\n  at x\n  at x\n\n Test Files  1 failed | 3 passed (4)\n      Tests  1 failed | 10 passed (11)\n",
+  "placeholder": "[smarter-compact: tool output cleared to save context; smart_compact_get(id=\"0ea7226943e2f9d5\") returns it]\nTest outcome: Test Files 1 failed | 3 passed (4); Tests 1 failed | 10 passed (11); FAIL src/a.test.ts > math > adds"
+ },
+ {
+  "name": "go failure behind the cap",
+  "text": "ok  \tgithub.com/acme/service/pkg0\t0.01s\nok  \tgithub.com/acme/service/pkg1\t0.01s\nok  \tgithub.com/acme/service/pkg2\t0.01s\nok  \tgithub.com/acme/service/pkg3\t0.01s\nok  \tgithub.com/acme/service/pkg4\t0.01s\nok  \tgithub.com/acme/service/pkg5\t0.01s\nok  \tgithub.com/acme/service/pkg6\t0.01s\nok  \tgithub.com/acme/service/pkg7\t0.01s\nok  \tgithub.com/acme/service/pkg8\t0.01s\nok  \tgithub.com/acme/service/pkg9\t0.01s\nok  \tgithub.com/acme/service/pkg10\t0.01s\nok  \tgithub.com/acme/service/pkg11\t0.01s\n--- FAIL: TestBad (0.00s)\n    --- FAIL: TestBad/sub (0.00s)\nFAIL\tgithub.com/acme/service/bad\t0.02s\nFAIL\n",
+  "placeholder": "[smarter-compact: tool output cleared to save context; smart_compact_get(id=\"f09c2a576d83cdc8\") returns it]\nTest outcome: FAIL github.com/acme/service/bad 0.02s; --- FAIL: TestBad; --- FAIL: TestBad/sub; ok github.com/acme/service/pkg0 0.01s; ok github.com/acme/service/pkg1 0.01s; ok github.com/acme/service/pkg2 0.01s; ok github.com/acme/service/pkg3 0.01s; ok github.com/acme/service/pkg4 0.01s; … 7 more"
+ },
+ {
+  "name": "go bare FAIL only",
+  "text": "ok  \tx/a\t0.01s\nlog line\nlog line\nlog line\nlog line\nlog line\nlog line\nlog line\nlog line\nlog line\nlog line\nlog line\nlog line\nlog line\nlog line\nlog line\nlog line\nlog line\nlog line\nlog line\nlog line\nlog line\nlog line\nlog line\nlog line\nlog line\nlog line\nlog line\nlog line\nlog line\nlog line\nFAIL\n",
+  "placeholder": "[smarter-compact: tool output cleared to save context; smart_compact_get(id=\"f90605145fdd6d79\") returns it]\nTest outcome: FAIL; ok x/a 0.01s"
+ },
+ {
+  "name": "cap",
+  "text": "FAILED tests/test_a.py::test_case_0[é𝄞] - assert\nFAILED tests/test_a.py::test_case_1[é𝄞xxxxxxxxxxxxxxxxxxxx] - assert\nFAILED tests/test_a.py::test_case_2[é𝄞xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx] - assert\nFAILED tests/test_a.py::test_case_3[é𝄞xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx] - assert\nFAILED tests/test_a.py::test_case_4[é𝄞xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx] - assert\nFAILED tests/test_a.py::test_case_5[é𝄞xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx] - assert\nFAILED tests/test_a.py::test_case_6[é𝄞xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx] - assert\nFAILED tests/test_a.py::test_case_7[é𝄞xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx] - assert\nFAILED tests/test_a.py::test_case_8[é𝄞xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx] - assert\nFAILED tests/test_a.py::test_case_9[é𝄞xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx] - assert\nFAILED tests/test_a.py::test_case_10[é𝄞xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx] - assert\nFAILED tests/test_a.py::test_case_11[é𝄞xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx] - assert\n12 failed, 3 passed in 1.20s\n",
+  "placeholder": "[smarter-compact: tool output cleared to save context; smart_compact_get(id=\"452eb6c37cc98a26\") returns it]\nTest outcome: 12 failed, 3 passed in 1.20s; FAILED tests/test_a.py::test_case_0[é𝄞]; FAILED tests/test_a.py::test_case_1[é𝄞xxxxxxxxxxxxxxxxxxxx]; FAILED tests/test_a.py::test_case_2[é𝄞xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]; … 9 more"
+ },
+ {
+  "name": "no summary",
+  "text": "checking things\nall 12 checks passed\nFAIL\nExit code 1\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\n",
+  "placeholder": "[smarter-compact: tool output cleared to save context; smart_compact_get(id=\"56f49ad31a14576c\") returns it]"
+ },
+ {
+  "name": "numbered source lines",
+  "text": "0\t=== 1 failed, 300 passed in 2.10s ===\n1\t=== 1 failed, 300 passed in 2.10s ===\n2\t=== 1 failed, 300 passed in 2.10s ===\n3\t=== 1 failed, 300 passed in 2.10s ===\n4\t=== 1 failed, 300 passed in 2.10s ===\n5\t=== 1 failed, 300 passed in 2.10s ===\n6\t=== 1 failed, 300 passed in 2.10s ===\n7\t=== 1 failed, 300 passed in 2.10s ===\n8\t=== 1 failed, 300 passed in 2.10s ===\n9\t=== 1 failed, 300 passed in 2.10s ===\n10\t=== 1 failed, 300 passed in 2.10s ===\n11\t=== 1 failed, 300 passed in 2.10s ===\n12\t=== 1 failed, 300 passed in 2.10s ===\n13\t=== 1 failed, 300 passed in 2.10s ===\n14\t=== 1 failed, 300 passed in 2.10s ===\n15\t=== 1 failed, 300 passed in 2.10s ===\n16\t=== 1 failed, 300 passed in 2.10s ===\n17\t=== 1 failed, 300 passed in 2.10s ===\n18\t=== 1 failed, 300 passed in 2.10s ===\n19\t=== 1 failed, 300 passed in 2.10s ===\n",
+  "placeholder": "[smarter-compact: tool output cleared to save context; smart_compact_get(id=\"416bcd62731ed11b\") returns it]"
+ }
+]

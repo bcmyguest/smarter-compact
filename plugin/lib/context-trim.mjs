@@ -13,7 +13,7 @@ import path from "node:path";
 import { withProxyEnvSecrets } from "./brand.mjs";
 import { embeddingEndpoint } from "./local-embedding.mjs";
 import {
-  LEDGER_HEAD, LEDGER_MAX, REUSE_PREFIX, coreId, effects, ledgerBlock, nudgeLine, reduceLog, walk,
+  LEDGER_HEAD, LEDGER_MAX, REUSE_PREFIX, coreId, effects, ledgerBlock, nudgeLine, reduceLog, runOutcome, shellCommand, walk,
 } from "./context-ledger.mjs";
 import { contextRoot, sanitizeSessionId } from "./context-store.mjs";
 import { blobRef, chain, dropSession, openSession, scheduleEmbedding, storeSettings } from "./session-db.mjs";
@@ -302,6 +302,8 @@ export function trimSettings(env = process.env, home = env.HOME) {
     logReduceOverChars: Math.max(int("CONTEXT_LOG_REDUCE_OVER_CHARS", 6000), 0),
     // The K newest error tool results stay whole through trim clearing and masking; 0 is off.
     keepErrors: Math.max(int("CONTEXT_KEEP_ERRORS", 3), 0),
+    // A cleared test run keeps its outcome, and the newest unresolved failed one stays whole (CONTEXT_TEST_OUTCOMES=0 off).
+    testOutcomes: flag("CONTEXT_TEST_OUTCOMES"),
     trimAtTokens: int("CONTEXT_TRIM_AT_TOKENS", DEFAULT_TRIM_AT_TOKENS),
     trimAtByModel: int("CONTEXT_TRIM_AT_TOKENS", null) === null,
     trimDefault: overrides.default ?? DEFAULT_TRIM_AT_TOKENS,
@@ -843,7 +845,7 @@ export function chooseGap(items, cut, after, first, fits) {
  * gets each index that reaches the view mapped to its sent form (no note, undecorated, unmerged). Proxy render.
  */
 export function render(items, cut, note, first = null, gap = null, decorate = (m) => m, strip = null, clear = null,
-  mode = false, shown = null, inputs = 0, old = false, exempt = null) {
+  mode = false, shown = null, inputs = 0, old = false, exempt = null, outcomes = false) {
   if (cut === null) {
     if (shown) items.forEach((x, j) => shown.set(j, x));
     return items.map(decorate);
@@ -863,14 +865,14 @@ export function render(items, cut, note, first = null, gap = null, decorate = (m
     if (j !== cut && j < bound) {
       x = bareOf(x, old);
       if (x === null) continue;
-      if (ids.size && !isPinned(x) && mode === "mask") x = maskInputs(maskResults(x, ids), ids, inputs);
+      if (ids.size && !isPinned(x) && mode === "mask") x = maskInputs(maskResults(x, ids, null, outcomes), ids, inputs);
       else if (ids.size && !isPinned(x)) {
         x = withoutToolCalls(x, ids);
         if (x === null) continue;
         region = true;
       }
     }
-    x = cleared(x, j, clear, first, inputs, calls, exempt);
+    x = cleared(x, j, clear, first, inputs, calls, exempt, outcomes);
     shown?.set(j, x);
     if (j === cut) x = prependNote(decorate(x), note);
     else {
@@ -892,13 +894,13 @@ function without(ids, exempt) {
 }
 
 /** The message with each tool result whose id is in ids (every one when ids is null) and not in exempt, and longer than its maskPlaceholder replaced by it; itself when none changes. */
-function maskResults(message, ids, exempt = null) {
+function maskResults(message, ids, exempt = null, outcomes = false) {
   const content = parts(message);
   let next = null;
   content.forEach((p, i) => {
     if (p?.type !== "tool-result" || (ids && !ids.has(p.id)) || exempt?.has(p.id)) return;
     const text = resultText(p.result);
-    const placeholder = maskPlaceholder(text);
+    const placeholder = maskPlaceholder(text, outcomes);
     if (cpLen(text) <= cpLen(placeholder) || text.startsWith(DEDUP_PREFIX) || text.startsWith(REUSE_PREFIX)) return;
     next ??= [...content];
     next[i] = { ...p, result: { type: p.result?.type === "error" ? "error" : "text", value: placeholder } };
@@ -925,14 +927,14 @@ function maskInputs(message, ids, over) {
  * Write blobs/<id>.txt for each result the view shows as its maskPlaceholder, and each tool-input string it shows as
  * its inputPlaceholder, before the request leaves. Proxy _write_masked_blobs.
  */
-function writeMaskedBlobs(store, sent, shown, record = () => {}) {
+function writeMaskedBlobs(store, sent, shown, record = () => {}, outcomes = false) {
   for (const [j, x] of shown) {
     if (x === sent[j]) continue;
     const now = new Map(parts(x).filter((p) => p?.type === "tool-result").map((p) => [p.id, resultText(p.result)]));
     for (const p of parts(sent[j])) {
       if (p?.type !== "tool-result" || !now.has(p.id)) continue;
       const text = resultText(p.result);
-      if (now.get(p.id) === maskPlaceholder(text) && !compressedBlobId(text)) {
+      if (now.get(p.id) === maskPlaceholder(text, outcomes) && !compressedBlobId(text)) {
         store.writeBlob(blobId(text), text);
         record(blobId(text), p.id);
       }
@@ -964,9 +966,9 @@ function mergeMessages(a, b) {
  * clear bound (the first user turn and pinned messages aside), and the inputs of its calls in `calls` (clearedCalls)
  * over `inputs` chars; the message itself otherwise. Proxy _cleared.
  */
-export function cleared(message, j, clear, first, inputs = 0, calls = null, exempt = null) {
+export function cleared(message, j, clear, first, inputs = 0, calls = null, exempt = null, outcomes = false) {
   if (clear === null || j >= clear || j === first || isPinned(message)) return message;
-  return maskInputs(maskResults(message, null, exempt), without(calls, exempt), inputs);
+  return maskInputs(maskResults(message, null, exempt, outcomes), without(calls, exempt), inputs);
 }
 
 /** Call ids whose result the clear bound clears: every result of a message before it (first and pinned aside). Proxy _cleared_calls. */
@@ -1017,10 +1019,10 @@ function fitClear(items, kept, clear, wanted, under) {
 }
 
 /** Whether bound next masks a result (or an input) of a kept message that bound old leaves whole. */
-function clearsMore(items, keep, old, next, first, inputs = 0, exempt = null) {
+function clearsMore(items, keep, old, next, first, inputs = 0, exempt = null, outcomes = false) {
   if (next === null) return false;
   const calls = inputs > 0 ? clearedCalls(items, next, first) : null;
-  return [...keep].some((j) => (old === null || j >= old) && cleared(items[j], j, next, first, inputs, calls, exempt) !== items[j]);
+  return [...keep].some((j) => (old === null || j >= old) && cleared(items[j], j, next, first, inputs, calls, exempt, outcomes) !== items[j]);
 }
 
 /** Index where the trailing run of assistant messages ending at the last one starts; items.length if none. */
@@ -1131,9 +1133,11 @@ export function addStandingInstruction(system, settings, names) {
 /** Start of every cleared or masked result's placeholder; detection matches on it. Same as compress.MASK_PREFIX. */
 export const MASK_PREFIX = "[smarter-compact: tool output cleared to save context;";
 
-/** A cleared result's text, naming its blob; a function of text, so cache-stable. Same as compress.mask_placeholder. */
-export function maskPlaceholder(text) {
-  return `${MASK_PREFIX} smart_compact_get(id="${compressedBlobId(text) || blobId(text)}") returns it]`;
+/** A cleared result's text, naming its blob, plus a test run's outcome with `outcomes`; a function of text, so cache-stable. Same as compress.mask_placeholder. */
+export function maskPlaceholder(text, outcomes = false) {
+  const run = outcomes ? runOutcome(text) : null;
+  return `${MASK_PREFIX} smart_compact_get(id="${compressedBlobId(text) || blobId(text)}") returns it]`
+    + (run ? `\nTest outcome: ${run[0]}` : "");
 }
 
 /** Start of a repeated tool result's pointer (CONTEXT_DEDUP_RESULTS); never masked. Same as compress.DEDUP_PREFIX. */
@@ -1331,8 +1335,29 @@ function logReduced(original, items, decisions, settings, store, skip = new Set(
   return { items: out ?? items, fresh };
 }
 
-/** Call ids of the k newest error tool results of at most KEEP_ERRORS_MAX_CHARS the view (shown) still carries whole, newest first; proxy _error_ids. */
-function errorIds(items, k, shown) {
+/** [message index, call id] of the newest failed test run whose command has not passed since, when the view (shown) still carries it whole, else null; proxy _failing_test. */
+function failingTest(items, shown) {
+  const commands = new Map(items.flatMap((m) => parts(m).filter((p) => p?.type === "tool-call")
+    .map((p) => [p.id, isObject(p.input) ? shellCommand(p.input) : null])));
+  const passed = new Set();
+  for (let j = items.length - 1; j >= 0; j--) {
+    for (const p of parts(items[j]).filter((x) => x?.type === "tool-result").reverse()) {
+      const text = resultText(p.result);
+      const run = runOutcome(text);
+      const command = (commands.get(p.id) || "").split(/\s+/).filter(Boolean).join(" ");
+      if (run?.[2] && command) passed.add(command);
+      if (!run?.[1] || passed.has(command)) continue;
+      const sent = shown.has(j) ? parts(shown.get(j)).find((x) => x?.type === "tool-result" && x.id === p.id) : null;
+      const now = sent ? resultText(sent.result) : "";
+      if (now.startsWith(text)) return [j, p.id];
+      if (!now.startsWith(DEDUP_PREFIX)) return null; // a repeat's pointer: the earlier, identical copy is the whole one
+    }
+  }
+  return null;
+}
+
+/** Call ids of the k newest error tool results of at most KEEP_ERRORS_MAX_CHARS the view (shown) still carries whole, newest first, test runs aside with `outcomes`; proxy _error_ids. */
+function errorIds(items, k, shown, outcomes) {
   const out = [];
   for (let j = items.length - 1; j >= 0; j--) {
     if (!shown.has(j)) continue;
@@ -1340,7 +1365,8 @@ function errorIds(items, k, shown) {
     const now = new Map(parts(shown.get(j)).filter((p) => p?.type === "tool-result").map((p) => [p.id, resultText(p.result)]));
     for (const [id, result] of [...results].reverse()) {
       const text = resultText(result);
-      if (cpLen(text) <= KEEP_ERRORS_MAX_CHARS && isErrorResult(result?.type === "error", text) && now.has(id) && now.get(id) === text) {
+      if (cpLen(text) <= KEEP_ERRORS_MAX_CHARS && isErrorResult(result?.type === "error", text) && now.has(id) && now.get(id) === text
+        && !(outcomes && runOutcome(text))) {
         out.push(id);
         if (out.length >= k) return out;
       }
@@ -1687,13 +1713,13 @@ function proseIds(items, keep, bound, cut, mode) {
 }
 
 /** Shrink sizes (requestChars per message; sizeChars with `old`) to what prose stripping (or masking) leaves before stripTop. */
-function proseSizes(items, cut, sizes, mode, inputs = 0, old = false, exempt = null) {
+function proseSizes(items, cut, sizes, mode, inputs = 0, old = false, exempt = null, outcomes = false) {
   const keep = new Set(items.keys());
   const bound = stripTop(items, old);
   const ids = without(proseIds(items, keep, bound, cut, mode), exempt);
   if (!ids.size) return;
   for (const j of proseRegion(items, keep, bound, cut, mode)) {
-    const x = mode === "mask" ? maskInputs(maskResults(items[j], ids), ids, inputs) : withoutToolCalls(items[j], ids);
+    const x = mode === "mask" ? maskInputs(maskResults(items[j], ids, null, outcomes), ids, inputs) : withoutToolCalls(items[j], ids);
     sizes[j] = x === null ? 0 : sizeChars(old, x);
   }
 }
@@ -1702,12 +1728,12 @@ function proseSizes(items, cut, sizes, mode, inputs = 0, old = false, exempt = n
  * requestChars per message after prose stripping or masking (mode) and clearing before `clear`, inputs over `inputs`
  * chars included; with `old` sizes carry signed payloads (sizeChars) less the reasoning stripped before stripTop. Proxy _trim_sizes.
  */
-function trimSizes(items, cut, mode, clear, first, inputs = 0, old = false, exempt = null) {
+function trimSizes(items, cut, mode, clear, first, inputs = 0, old = false, exempt = null, outcomes = false) {
   const sizes = items.map((x) => sizeChars(old, x));
-  if (mode) proseSizes(items, cut, sizes, mode, inputs, old, exempt);
+  if (mode) proseSizes(items, cut, sizes, mode, inputs, old, exempt, outcomes);
   const calls = inputs > 0 ? clearedCalls(items, clear, first) : null;
   for (let j = 0; j < (clear ?? 0); j++) {
-    const x = cleared(items[j], j, clear, first, inputs, calls, exempt);
+    const x = cleared(items[j], j, clear, first, inputs, calls, exempt, outcomes);
     if (x !== items[j]) sizes[j] = Math.min(sizes[j], sizeChars(old, x));
   }
   if (old) {
@@ -2097,6 +2123,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
     let note = null;
     let clear = null;
     let exempt = null;
+    const outcomes = Boolean(settings.testOutcomes);
     let llo = null;
     let system = null;
     let gone = release(items, null);
@@ -2119,6 +2146,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
         if (thread.clear_fp) clear = locate(items, thread.clear, thread.clear_fp);
         // CONTEXT_KEEP_ERRORS: the error results the last trim exempted stay whole until the next trim.
         if (settings.keepErrors > 0 && Array.isArray(thread.keep_errors) && thread.keep_errors.length) exempt = new Set(thread.keep_errors);
+        if (outcomes && thread.keep_test) exempt = new Set([...(exempt ?? []), thread.keep_test]);
         if (settings.systemKeepTokens > 0 && thread.system_fp) {
           system = locate(items, thread.system, thread.system_fp);
           gone = release(items, system);
@@ -2136,7 +2164,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
     let sent = dress(base);
     const inputs = settings.clearInputsOverChars ?? 0;
     const old = Boolean(settings.stripOldReasoning);
-    let rendered = render(sent, cut, note, first, gap, decorate, strip, clear, mode, shown, inputs, old, exempt);
+    let rendered = render(sent, cut, note, first, gap, decorate, strip, clear, mode, shown, inputs, old, exempt, outcomes);
     const force = store.forceRequested(sid);
     const ratio = settings.charsPerToken > 0 ? settings.charsPerToken : DEFAULT_CHARS_PER_TOKEN;
     const toolNames = recallToolNames(request.tools);
@@ -2158,7 +2186,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
           const movedBase = reasonStripped(base, top);
           const movedShown = new Map();
           const rsent = ledgered(nudged(movedBase, nudgePos, nudgeText), lfound, llo);
-          const rview = render(rsent, cut, note, first, gap, decorate, strip, clear, mode, movedShown, inputs, old, exempt);
+          const rview = render(rsent, cut, note, first, gap, decorate, strip, clear, mode, movedShown, inputs, old, exempt, outcomes);
           const freed = estimatePromptTokens(baseChars + sizeChars(true, rendered), state.usage, root, ratio)
             - estimatePromptTokens(baseChars + sizeChars(true, rview), state.usage, root, ratio);
           if (movedBase !== base && freed >= (settings.stripReasoningMinTokens ?? DEFAULT_STRIP_REASONING_MIN_TOKENS)) {
@@ -2222,8 +2250,8 @@ async function trimSession(request, settings, deps, { original, sid, store, item
     if (force || tokens >= trimAt || cold) {
       let nextClearAt = nextClear(items, settings.clearKeepResults, clear);
       // CONTEXT_KEEP_ERRORS: the trim exempts the newest error results the view still shows whole.
-      const nextExempt = settings.keepErrors > 0 ? errorIds(items, settings.keepErrors, shown) : [];
-      const tExempt = nextExempt.length ? new Set(nextExempt) : null;
+      const nextExempt = settings.keepErrors > 0 ? errorIds(items, settings.keepErrors, shown, outcomes) : [];
+      let tExempt = nextExempt.length ? new Set(nextExempt) : null;
       // CONTEXT_LEDGER: a trim keeps only the newest recorded ledger block.
       const nextLlo = lfound.size ? Math.max(...lfound.keys()) : llo;
       const tbase = ledgered(base, lfound, nextLlo);
@@ -2248,22 +2276,35 @@ async function trimSession(request, settings, deps, { original, sid, store, item
         && stripsMore(ritems, keptIndices(items, anchor, anchorGap, first), cut, strip, stripTop(items, old));
       if ((nextClearAt !== null || strips) && first !== null) {
         // Clearing (and stripping) first: the current cut, or the first user turn (dropping nothing).
-        if (under(trimSizes(base, anchor, mode, nextClearAt, first, inputs, old, tExempt), anchor, anchorGap)) [next, nextGap] = [anchor, anchorGap];
+        if (under(trimSizes(base, anchor, mode, nextClearAt, first, inputs, old, tExempt, outcomes), anchor, anchorGap)) [next, nextGap] = [anchor, anchorGap];
       }
       if (next === null) {
         next = chooseCut(items, cut === null ? -1 : cut, first);
         if (next === null) next = cut !== null ? cut : lastTurnIndex(items);
         if (next !== null) {
-          const sizes = trimSizes(base, next, mode, nextClearAt, first, inputs, old, tExempt);
+          const sizes = trimSizes(base, next, mode, nextClearAt, first, inputs, old, tExempt, outcomes);
           const after = next === cut && gap !== null ? gap : next + 1;
           nextGap = chooseGap(items, next, after, first, (g) => under(sizes, next, g));
           if (nextGap === null && next === cut) nextGap = gap;
         }
       }
-      if (next !== null && settings.clearKeepResults > 0 && settings.clearFill) {
+      let keepTest = null;
+      if (next !== null) {
         const room = force ? target : Math.min(target, tokens - (settings.trimMinGainTokens ?? 0));
-        nextClearAt = fitClear(items, keptIndices(items, next, nextGap, first), clear, nextClearAt,
-          (bound) => under(trimSizes(base, next, mode, bound, first, inputs, old, tExempt), next, nextGap, room));
+        const kept = keptIndices(items, next, nextGap, first);
+        const fits = (bound) => under(trimSizes(base, next, mode, bound, first, inputs, old, tExempt, outcomes), next, nextGap, room);
+        const bounded = () => (settings.clearKeepResults > 0 && settings.clearFill
+          ? fitClear(items, kept, clear, nextClearAt, fits) : nextClearAt);
+        // CONTEXT_TEST_OUTCOMES: exempt the failed test run still being fixed, only when the view then fits.
+        const failing = outcomes ? failingTest(items, shown) : null;
+        if (failing && kept.has(failing[0])) {
+          const plain = tExempt;
+          tExempt = new Set([...nextExempt, failing[1]]);
+          const bound = bounded();
+          if (fits(bound)) [keepTest, nextClearAt] = [failing[1], bound];
+          else tExempt = plain;
+        }
+        if (keepTest === null) nextClearAt = bounded();
       }
       let dropped = next !== null ? droppable(items, next, nextGap, first).length : 0;
       let moved = dropped > 0 && (next !== cut || nextGap !== gap);
@@ -2271,13 +2312,13 @@ async function trimSession(request, settings, deps, { original, sid, store, item
       if (next !== null && !moved) {
         // A newer clear bound alone moves the trim when it masks a result the current bound left whole.
         const kept = keptIndices(items, next, nextGap, first);
-        moved = gone.length > held || clearsMore(base, kept, clear, nextClearAt, first, inputs, tExempt);
+        moved = gone.length > held || clearsMore(base, kept, clear, nextClearAt, first, inputs, tExempt, outcomes);
         // So does a strip bound that takes reasoning off a message the current view still sends.
         if (!moved && old) moved = stripsMore(ritems, kept, cut, strip, nextStrip);
       }
       const nextShown = new Map();
       if (moved) {
-        const bare = render(tbase, next, "", first, nextGap, decorate, nextStrip, nextClearAt, mode, nextShown, inputs, old, tExempt);
+        const bare = render(tbase, next, "", first, nextGap, decorate, nextStrip, nextClearAt, mode, nextShown, inputs, old, tExempt, outcomes);
         const gain = cold ? Math.max(settings.trimMinGainTokens ?? 0, settings.coldTrimMinGainTokens ?? DEFAULT_COLD_TRIM_MIN_GAIN_TOKENS)
           : settings.trimMinGainTokens;
         if (!force && gain > 0) {
@@ -2325,6 +2366,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
         threads.delete(root);
         const entry = { cut: next, cut_fp: fingerprint(items[next]), note, format: FORMAT, updated: ts, ...carried };
         if (nextExempt.length) entry.keep_errors = nextExempt;
+        if (keepTest !== null) entry.keep_test = keepTest;
         if (settings.stallTrims > 0) Object.assign(entry, { stall, stall_at: original.length, stall_fp: fingerprint(original.at(-1)) });
         if (recapDue) entry.recap = fingerprint(pad);
         if (nextLlo !== null && settings.ledger) Object.assign(entry, { ledger_from: nextLlo, ledger_from_fp: fingerprint(items[nextLlo]) });
@@ -2338,7 +2380,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
         store.saveTrim(sid, state);
         if (force) store.clearForce(sid);
         shown = new Map();
-        rendered = render(tbase, next, note, first, nextGap, decorate, strip, nextClearAt, mode, shown, inputs, old, tExempt);
+        rendered = render(tbase, next, note, first, nextGap, decorate, strip, nextClearAt, mode, shown, inputs, old, tExempt, outcomes);
         cut = next;
         gap = nextGap;
         clear = nextClearAt;
@@ -2364,7 +2406,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
         [nudgePos, nudgeText] = [last, text];
         sent = dress(base);
         shown = new Map();
-        rendered = render(sent, cut, note, first, gap, decorate, strip, clear, mode, shown, inputs, old, exempt);
+        rendered = render(sent, cut, note, first, gap, decorate, strip, clear, mode, shown, inputs, old, exempt, outcomes);
         nudge = { tokens_before: tokens };
       }
     }
@@ -2388,7 +2430,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
         sent = dress(base);
       } else sent = deduped(sent, dedupFound(items, fresh.map(([d]) => d)));
       shown = new Map();
-      rendered = render(sent, cut, note, first, gap, decorate, strip, clear, mode, shown, inputs, old, exempt);
+      rendered = render(sent, cut, note, first, gap, decorate, strip, clear, mode, shown, inputs, old, exempt, outcomes);
     }
     const block = settings.ledger ? newLedgerBlock(items, sent, lstate, lnudges, lfound) : null;
     if (block) {
@@ -2398,9 +2440,9 @@ async function trimSession(request, settings, deps, { original, sid, store, item
       lfound = new Map([...lfound, [block.at, [block]]]);
       sent = dress(base);
       shown = new Map();
-      rendered = render(sent, cut, note, first, gap, decorate, strip, clear, mode, shown, inputs, old, exempt);
+      rendered = render(sent, cut, note, first, gap, decorate, strip, clear, mode, shown, inputs, old, exempt, outcomes);
     }
-    writeMaskedBlobs(store, sent, shown, record);
+    writeMaskedBlobs(store, sent, shown, record, outcomes);
     storeMessages(store, sid, settings, original, sent, cut, shown, ts, deps);
     if (trim) recordEvent(store, sid, "trim", trim, ts);
     if (settings.stallTrims > 0 && stall >= settings.stallTrims) recordEvent(store, sid, "stall", { dropped: stall, thread_root: root }, ts);

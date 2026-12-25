@@ -44,6 +44,7 @@ from .compress import (
     mask_placeholder,
     reduce_log,
     result_blob_id,
+    run_outcome,
 )
 from .session import resolve_session_id
 from .settings import Settings
@@ -618,7 +619,7 @@ def _log_reduced(adapter, original, items, decisions, settings, store, skip=(), 
 
 
 class _Exempt:
-    """The adapter, except no result or input of a call in keep is ever masked (CONTEXT_KEEP_ERRORS)."""
+    """The adapter, except no result or input of a call in keep is ever masked (CONTEXT_KEEP_ERRORS, CONTEXT_TEST_OUTCOMES)."""
 
     def __init__(self, adapter, keep):
         self._adapter, self._keep = adapter, frozenset(keep)
@@ -638,16 +639,40 @@ def _exempting(adapter, keep):
     return _Exempt(adapter, keep) if keep and hasattr(adapter, "masked_results") else adapter
 
 
+def _failing_test(adapter, items, shown):
+    """(item index, call id) of the newest failed test run whose command has not passed since, when the view (shown)
+    still carries it whole, else None (CONTEXT_TEST_OUTCOMES)."""
+    if not hasattr(adapter, "masked_results"):
+        return None
+    commands = {cid: ledger_mod.shell_command(args) for x in items for cid, _, args in adapter.tool_calls(x)}
+    passed = set()
+    for j in range(len(items) - 1, -1, -1):
+        for rid, (_, text) in reversed(list(adapter.tool_results(items[j]).items())):
+            run = run_outcome(text)
+            command = " ".join((commands.get(rid) or "").split())
+            if run and run[2] and command:
+                passed.add(command)
+            if not run or not run[1] or command in passed:
+                continue
+            now = adapter.tool_results(shown[j]).get(rid, (False, ""))[1] if j in shown else ""
+            if now.startswith(text):
+                return j, rid
+            if not now.startswith(DEDUP_PREFIX):  # a repeat's pointer: the earlier, identical copy is the whole one
+                return None
+    return None
+
+
 def _error_ids(adapter, items, k, shown):
     """Call ids of the k newest error tool results (_is_error) of at most KEEP_ERRORS_MAX_CHARS the view (shown) still
-    carries whole, newest first: a result already cleared stays cleared, so the exempt set only moves forward."""
+    carries whole, newest first: a result already cleared stays cleared, so the exempt set only moves forward. Test
+    runs are left to _failing_test with test_outcomes."""
     out = []
     for j in range(len(items) - 1, -1, -1):
         results = adapter.tool_results(items[j]) if j in shown and hasattr(adapter, "tool_results") else {}
         now = adapter.tool_results(shown[j]) if results else {}
         for rid, (is_error, text) in reversed(list(results.items())):
             if len(text or "") <= KEEP_ERRORS_MAX_CHARS and _is_error(is_error, text) and rid in now \
-                    and now[rid][1] == text:
+                    and now[rid][1] == text and not (adapter.test_outcomes and run_outcome(text)):
                 out.append(rid)
                 if len(out) >= k:
                     return out
@@ -1407,7 +1432,8 @@ def _write_masked_blobs(store, adapter, sent, shown, record=lambda bid, rid: Non
             continue
         now = adapter.tool_results(x)
         for rid, (_, text) in adapter.tool_results(sent[j]).items():
-            if rid in now and now[rid][1] == mask_placeholder(text) and compressed_blob_id(text) is None:
+            if rid in now and now[rid][1] == mask_placeholder(text, adapter.test_outcomes) \
+                    and compressed_blob_id(text) is None:
                 bid = blob_id(text)
                 store.write_blob(bid, text)
                 record(bid, rid)
@@ -1506,6 +1532,7 @@ def _rewrite(data, call_type, settings, route, call_id):
 def _rewrite_session(data, adapter, original, items, sid, store, settings, call_id, recall=(), record=lambda bid, rid: None):
     # Notes become system-role messages only on a route the client already sends mid-conversation ones to.
     adapter.note_role = adapter.mid_system_role(original)
+    adapter.test_outcomes = settings.test_outcomes
     roots = [x for x in items if not adapter.is_pinned(x)]
     if not roots:
         if settings.standing_instruction:
@@ -1596,6 +1623,8 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
                     clear = _locate(items, thread.get("clear"), thread["clear_fp"])
                 if settings.keep_errors > 0 and isinstance(thread.get("keep_errors"), list):
                     keep = tuple(thread["keep_errors"])
+                if settings.test_outcomes and thread.get("keep_test"):
+                    keep += (thread["keep_test"],)
                 if settings.system_keep_tokens > 0 and thread.get("system_fp"):
                     system = _locate(items, thread.get("system"), thread["system_fp"])
                     adapter.released = _released(adapter, items, system)
@@ -1758,7 +1787,8 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
                     new_gap = choose_gap(adapter, items, new_cut, after, first, fits)
                     if new_gap is None and new_cut == cut:
                         new_gap = gap
-            if new_cut is not None and settings.clear_keep_results > 0 and settings.clear_fill:
+            keep_test = None
+            if new_cut is not None:
                 room = target if force else min(target, tokens - settings.trim_min_gain_tokens)
                 kept = kept_indices(adapter, items, new_cut, new_gap, first)
 
@@ -1767,7 +1797,21 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
                     chars = base_chars + sum(sizes[j] for j in kept)
                     return estimate_prompt_tokens(chars, state.get("usage"), root, ratio) < room
 
-                new_clear = _fit_clear(adapter, items, kept, clear, new_clear, under)
+                def bounded():
+                    fill = settings.clear_keep_results > 0 and settings.clear_fill
+                    return _fit_clear(adapter, items, kept, clear, new_clear, under) if fill else new_clear
+
+                # CONTEXT_TEST_OUTCOMES: exempt the failed test run still being fixed, only when the view then fits.
+                failing = _failing_test(adapter, items, shown) if settings.test_outcomes else None
+                if failing and failing[0] in kept:
+                    plain, tadapter = tadapter, _exempting(adapter, new_keep + (failing[1],))
+                    bound = bounded()
+                    if under(bound):
+                        keep_test, new_clear = failing[1], bound
+                    else:
+                        tadapter = plain
+                if keep_test is None:
+                    new_clear = bounded()
             dropped = len(_droppable(adapter, items, new_cut, new_gap, first)) if new_cut is not None else 0
             moved = bool(dropped) and (new_cut, new_gap) != (cut, gap)
             new_strip = strip_top(adapter, items, old)
@@ -1842,6 +1886,8 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
                     threads[root]["recap"] = fingerprint(pad)
                 if new_keep:
                     threads[root]["keep_errors"] = list(new_keep)
+                if keep_test:
+                    threads[root]["keep_test"] = keep_test
                 if new_llo is not None and settings.ledger:
                     threads[root].update(ledger_from=new_llo, ledger_from_fp=fingerprint(items[new_llo]))
                 if 0 < new_cut == len(items) - 1:  # cut on the last message: how a side request trims

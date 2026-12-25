@@ -1,5 +1,6 @@
 """Tool-result compression: a pure function of the content and the threshold."""
 
+import functools
 import hashlib
 import re
 
@@ -41,6 +42,32 @@ LOG_SIGNATURE_RE = re.compile(
     r"|^[^ \t:]+:[0-9]+:[0-9]+: (?:fatal )?(?:error|warning):|error TS[0-9]+:|^\[(?:INFO|ERROR)\] (?:BUILD|Tests run:)"
     r"|^BUILD (?:SUCCESSFUL|FAILED) in |^> Task :|^npm ERR!")
 
+# CONTEXT_TEST_OUTCOMES: characters of a cleared test run's outcome, and of one line in it.
+OUTCOME_MAX_CHARS = 300
+OUTCOME_ITEM_MAX_CHARS = 120
+# Whole lines a test runner ends with: pytest, unittest, go, cargo, jest, vitest, node, Maven. Matched per line, trimmed.
+_COUNT = r"[0-9]+ (?:subtests )?(?:failed|passed|skipped|deselected|xfailed|xpassed|warnings?|errors?|rerun)"
+_SUMMARY_RE = re.compile(
+    rf"^=* ?(?:no tests ran|{_COUNT}(?:, {_COUNT})*) in [0-9.]+s(?: \([^)]*\))? ?=*$"
+    r"|^Ran [0-9]+ tests? in [0-9.]+s$"
+    r"|^(?:ok|FAIL)[ \t]+[^ \t]+[ \t]+(?:[0-9.]+s|\(cached\)|\[(?:build|setup) failed\])(?:[ \t][^\n]*)?$"
+    r"|^test result: (?:ok|FAILED)\. [0-9]+ passed; [^\n]*$"
+    r"|^(?:Tests|Test Suites): +[0-9][^\n]* total$"
+    r"|^(?:Test Files|Tests) +[0-9]+ (?:failed|passed|skipped|todo)(?: \| [0-9]+ [a-z]+)* \([0-9]+\)$"
+    r"|^[ℹ#] (?:(?:tests|pass|fail) [0-9]+|cancelled [1-9][0-9]*)$"
+    r"|^\[(?:INFO|WARNING|ERROR)\] Tests run: [0-9]+, Failures: [0-9]+, Errors: [0-9]+, Skipped: [0-9]+$")
+# unittest's verdict: read only after its "Ran N tests" line.
+_VERDICT_RE = re.compile(r"^(?:OK|FAILED|NO TESTS RAN)(?: \([a-z0-9=, ]+\))?$")
+_EXIT_CODE_RE = re.compile(r"^Exit code [1-9][0-9]*$")
+_FAILED_RE = re.compile(r"[1-9][0-9]* (?:failed|errors?)|FAILED|^FAIL|fail [1-9]|cancelled [1-9]|(?:Failures|Errors): [1-9]")
+_PASSED_RE = re.compile(r"[1-9][0-9]* passed|^OK|^ok(?![^\n]*no tests to run)|pass [1-9]|Tests run: [1-9]")
+# A failing test's line; the first group that matched is its name as printed.
+_FAILED_TEST_RE = re.compile(
+    r"^((?:FAILED|ERROR) [^ ]+\.py(?:::[^\n]+?)?)(?: - [^\n]*)?$|^((?:FAIL|ERROR): [^ ]+ \([^)]+\))|^(--- FAIL: [^ ]+)"
+    r"|^(test [^\n]+ \.\.\. FAILED)$|^(● (?!Console$)[^\n]+)$|^(FAIL +(?:\|[^|]+\| )?[^ ]+\.[cm]?[jt]sx?(?: > [^\n]+)?)"
+    r"|^(✖ (?!failing tests:$)[^\n]+?)(?: \([0-9.]+ms\))?$|^(not ok [0-9]+ - [^\n]+)$")
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
 
 def blob_id(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
@@ -63,9 +90,56 @@ def result_blob_id(text):
     return compressed_blob_id(text) or blob_id(text)
 
 
-def mask_placeholder(text):
-    """A cleared result's text, naming its blob (ARC-style id recall); a function of text, so cache-stable."""
-    return f'{MASK_PREFIX} smart_compact_get(id="{result_blob_id(text)}") returns it]'
+@functools.lru_cache(maxsize=256)  # a trim renders each result many times
+def run_outcome(text):
+    """(outcome, failed, passed) of a test run's output, else None when no line is a runner's summary (_SUMMARY_RE).
+    outcome: the summary lines and, for a failed run, the failing tests' names, as printed, at most OUTCOME_MAX_CHARS."""
+    summary, names, exits = [], [], []
+    ran = bare_fail = False
+    for line in (_ANSI_RE.sub("", text) if "\x1b" in text else text).split("\n"):
+        line = line.rstrip("\r").rsplit("\r", 1)[-1].strip(" \t")
+        if not line:
+            continue
+        if _SUMMARY_RE.search(line) or (ran and _VERDICT_RE.search(line)):
+            summary.append(line)
+            ran = line.startswith("Ran ")
+        elif _EXIT_CODE_RE.search(line):
+            exits.append(line)
+        elif line == "FAIL":
+            bare_fail = True
+        else:
+            m = _FAILED_TEST_RE.search(line)
+            if m:
+                names.append(next(g for g in m.groups() if g))
+    if not summary:
+        return None
+    if bare_fail and not any(_FAILED_RE.search(s) for s in summary):
+        exits.append("FAIL")
+    failed = bool(exits) or any(_FAILED_RE.search(s) for s in summary)
+    passed = not failed and any(_PASSED_RE.search(s) for s in summary)
+    if failed:
+        # Lines of packages that passed come last, so the cap never hides a failure behind them.
+        fine = [s for s in summary if s.startswith(("ok", "test result: ok"))]
+        summary = exits + [s for s in summary if s not in fine] + names + fine
+    items = list(dict.fromkeys(re.sub(r"[ \t]+", " ", s).strip("= ") for s in summary))
+    out, used = [], 0
+    for item in items:
+        item = item if len(item) <= OUTCOME_ITEM_MAX_CHARS else item[:OUTCOME_ITEM_MAX_CHARS - 1] + "…"
+        # 16 characters stay free for the count of what is left out.
+        if used + len(item) + 2 > OUTCOME_MAX_CHARS - 16:
+            out.append(f"… {len(items) - len(out)} more")
+            break
+        out.append(item)
+        used += len(item) + 2
+    return "; ".join(out), failed, passed
+
+
+def mask_placeholder(text, outcomes=False):
+    """A cleared result's text, naming its blob (ARC-style id recall), plus a test run's outcome with outcomes
+    (CONTEXT_TEST_OUTCOMES); a function of text, so cache-stable."""
+    run = run_outcome(text) if outcomes else None
+    return (f'{MASK_PREFIX} smart_compact_get(id="{result_blob_id(text)}") returns it]'
+            + (f"\nTest outcome: {run[0]}" if run else ""))
 
 
 def dedup_placeholder(text):
