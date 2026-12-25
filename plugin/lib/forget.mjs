@@ -11,7 +11,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { inert } from "./context-ledger.mjs";
+import { inert, SAID_CUT_RE } from "./context-ledger.mjs";
 import { fingerprint } from "./context-trim.mjs";
 import { writeFileAtomic } from "./file-io.mjs";
 import { connect, contentKey, DB_SUFFIX, OWN_TOOL_RE } from "./session-db.mjs";
@@ -19,8 +19,8 @@ import { connect, contentKey, DB_SUFFIX, OWN_TOOL_RE } from "./session-db.mjs";
 export const FORGOTTEN = "[forgotten]";
 export const FORGET_MIN_CHARS = 4;
 const STATE_SUFFIX = ".trim.json";
-// What a restart note puts where it shortens a message, a path or command, and the pad.
-const CUT_MARKS = [" […] ", "…", "\n</compact-scratchpad>"];
+// What a restart note puts where it shortens a path or command, and the pad; SAID_CUT_RE matches the marks in messages.
+const CUT_MARKS = ["…", "\n</compact-scratchpad>"];
 const CUT_MAX_CHARS = 2000;
 const HASH_RE = /^[0-9a-f]{16,64}$/;
 
@@ -88,7 +88,7 @@ function redactNote(value, text) {
   for (const form of new Set([text, inert(text)])) {
     if (form.length < FORGET_MIN_CHARS) continue;
     out = out.split(form).join(FORGOTTEN);
-    for (const mark of CUT_MARKS.filter((m) => out.includes(m))) {
+    for (const mark of new Set([...out.match(SAID_CUT_RE) ?? [], ...CUT_MARKS.filter((m) => out.includes(m))])) {
       for (let n = Math.min(form.length - 1, CUT_MAX_CHARS); n >= FORGET_MIN_CHARS; n--) {
         out = out.split(form.slice(0, n) + mark).join(FORGOTTEN + mark).split(mark + form.slice(-n)).join(mark + FORGOTTEN);
       }

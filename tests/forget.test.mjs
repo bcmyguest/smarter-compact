@@ -84,7 +84,8 @@ test("forget cleans the saved trim state, cut and one-line copies included", () 
   const pad = `key: ${secret}`;
   fs.writeFileSync(path.join(ctx, "scratchpad", "s1.md"), pad);
   const state = (sid) => path.join(ctx, "sessions", `${sid}.trim.json`);
-  const note = `${pad}\n- said ${listed} ok\n- start ${listed.slice(0, 9)} […] ${listed.slice(-8)} end\n- /w/${listed.slice(0, 12)}…tail`;
+  const [long, short] = [" [… 3,912 characters cut by this note, not by the user: search for them before you answer from this message …] ", " [… 9 cut …] "];
+  const note = `${pad}\n- said ${listed} ok\n- start ${listed.slice(0, 9)}${long}${listed.slice(-8)} end\n- a ${listed.slice(0, 7)}${short}b\n- /w/${listed.slice(0, 12)}…tail`;
   const value = { version: 1, pad_cap: 6000, threads: { "a:1": { restart_note: note, restart_fp: "0123456789abcdef", recap: fingerprint(pad) } } };
   for (const sid of ["s1", "no-db"]) fs.writeFileSync(state(sid), JSON.stringify(value), { mode: 0o600 });
   assert.equal(forgetText(ctx, secret).notes, 2);
@@ -92,7 +93,7 @@ test("forget cleans the saved trim state, cut and one-line copies included", () 
     const after = JSON.parse(fs.readFileSync(state(sid), "utf8"));
     const clean = `key: ${FORGOTTEN}`;
     assert.deepEqual(after, { ...value, threads: { "a:1": { ...value.threads["a:1"],
-      restart_note: `${clean}\n- said ${FORGOTTEN} ok\n- start ${FORGOTTEN} […] ${FORGOTTEN} end\n- /w/${FORGOTTEN}…tail`,
+      restart_note: `${clean}\n- said ${FORGOTTEN} ok\n- start ${FORGOTTEN}${long}${FORGOTTEN} end\n- a ${FORGOTTEN}${short}b\n- /w/${FORGOTTEN}…tail`,
       // A redacted pad is no new pad write.
       ...(sid === "s1" ? { recap: fingerprint(clean) } : {}) } } });
     assert.equal(fs.statSync(state(sid)).mode & 0o777, 0o600);

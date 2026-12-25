@@ -33,6 +33,12 @@ SAID_MAX_CHARS = 2000
 SAID_MIN_CHARS = 60
 SAID_SHORT_CHARS = 300
 SAID_HEAD = "What the user said earlier, word for word (still applies unless they changed it):"
+# What stands at a cut in the user's words: the count, and that the note made it. Messages cut to under SAID_SHORT_CHARS
+# get the short mark, which one closing line explains.
+SAID_CUT = " [… {} characters cut by this note, not by the user: search for them before you answer from this message …] "
+SAID_CUT_SHORT = " [… {} cut …] "
+SAID_CUT_NOTE = ("[… N cut …] marks N characters cut by this note, not by the user: search for them before you answer "
+                 "from that message.")
 READ_TOOLS = ("read", "read_file", "view")
 LEDGER_WRITE_TOOLS = WRITE_TOOLS + ("write_file", "create_file")
 PATCH_TOOLS = ("apply_patch", "patch")
@@ -689,6 +695,16 @@ def _said_limit(sizes, left):
     return None
 
 
+def _cut_said(text, limit):
+    """text, or its start and end around a mark (SAID_CUT) when it is longer than limit; the end, where corrections
+    come, keeps nearly half."""
+    if limit is None or len(text) <= limit:
+        return text
+    mark, tail = SAID_CUT_SHORT if limit < SAID_SHORT_CHARS else SAID_CUT, limit // 2 - 5
+    head = limit - tail - len(mark.format(f"{len(text):,}"))
+    return text[:head] + mark.format(f"{len(text) - head - tail:,}") + text[-tail:]
+
+
 def said(texts, search, dropped=0):
     """The restart note's list of the user's messages, oldest first, at most SAID_MAX_CHARS; "" for none. Over that, the
     short ones are placed first, whole, then the longer ones, cut; in each group the middle ones are left out first.
@@ -696,29 +712,31 @@ def said(texts, search, dropped=0):
     lines = [_inert(t) for t in texts]
     if not lines and not dropped:
         return ""
-    mark, find = "([…] marks a cut.", f"Full text: {search})"
-    gap = f"(Messages left out: {{}}. {find}"
-    room = SAID_MAX_CHARS - len(SAID_HEAD) - 1 - len(gap.format(len(lines) + dropped)) - 1 - len(mark) - 1
+    find = f"Full text: {search}"
+    gap = f"(Messages left out: {{}}. {find})"
+    room = SAID_MAX_CHARS - len(SAID_HEAD) - 1 - len(gap.format(len(lines) + dropped)) - 1 - len(f"({SAID_CUT_NOTE})") - 1
     if _said_limit([len(line) for line in lines], room - 3 * len(lines)) is None:
         return "\n".join([SAID_HEAD, *(f"- {line}" for line in lines), *([gap.format(dropped)] if dropped else [])])
     short = [j for j, line in enumerate(lines) if len(line) <= SAID_SHORT_CHARS]
     long = [j for j, line in enumerate(lines) if len(line) > SAID_SHORT_CHARS]
-    placed = {}
+    placed, brief = {}, False
     for group in (short, long):
         limit = SAID_SHORT_CHARS if group is short else _said_limit([len(lines[j]) for j in group], room - 3 * len(group))
         for k in range(len(group)):
             j = group[k // 2] if k % 2 else group[-1 - k // 2]
-            line = f"- {_cut(lines[j], limit, ' […] ')}"
+            line = f"- {_cut_said(lines[j], limit)}"
             if len(line) + 1 > room:
                 break
             placed[j] = line
+            brief = brief or group is long and limit is not None and limit < SAID_SHORT_CHARS
             room -= len(line) + 1
     out, hidden = [placed[j] for j in sorted(placed)], len(lines) - len(placed) + dropped
     if hidden:
         # One count, where the first message is missing.
         at = next((j for j in range(len(lines)) if j not in placed), len(lines))
         out.insert(at, gap.format(hidden))
-    return "\n".join([SAID_HEAD, *out, f"{mark})" if hidden else f"{mark} {find}"])
+    foot = " ".join([SAID_CUT_NOTE] * brief + [find] * (not hidden))
+    return "\n".join([SAID_HEAD, *out, *([f"({foot})"] if foot else [])])
 
 
 def pointers(steps, search):

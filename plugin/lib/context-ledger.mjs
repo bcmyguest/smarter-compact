@@ -64,6 +64,13 @@ export const SAID_MAX_CHARS = 2000;
 const SAID_MIN_CHARS = 60;
 const SAID_SHORT_CHARS = 300;
 const SAID_HEAD = "What the user said earlier, word for word (still applies unless they changed it):";
+/** What stands at a cut in the user's words, the short form, and the line that explains the short one (ledger.SAID_CUT). */
+const SAID_CUT = (n) => ` [… ${n} characters cut by this note, not by the user: search for them before you answer from this message …] `;
+const SAID_CUT_SHORT = (n) => ` [… ${n} cut …] `;
+const SAID_CUT_NOTE = "[… N cut …] marks N characters cut by this note, not by the user: search for them before you answer "
+  + "from that message.";
+/** Every mark above, as a note shows it, for smart_compact_forget. */
+export const SAID_CUT_RE = / \[… [0-9,]+ (?:characters cut by this note, not by the user: [^\]]*|cut )…\] /g;
 const READ_TOOLS = new Set(["read", "read_file", "view"]);
 const LEDGER_WRITE_TOOLS = new Set(["edit", "write", "multiedit", "notebookedit", "write_file", "create_file"]);
 const PATCH_TOOLS = new Set(["apply_patch", "patch"]);
@@ -887,28 +894,41 @@ function saidLimit(sizes, left) {
   return null;
 }
 
+const withCommas = (n) => n.toLocaleString("en-US");
+
+/** text, or its start and end around a mark when it is longer than limit; the end keeps nearly half (ledger._cut_said). */
+function cutSaid(text, limit) {
+  const size = cpLen(text);
+  if (limit === null || size <= limit) return text;
+  const mark = limit < SAID_SHORT_CHARS ? SAID_CUT_SHORT : SAID_CUT;
+  const tail = Math.floor(limit / 2) - 5;
+  const head = limit - tail - mark(withCommas(size)).length;
+  return cpSlice(text, 0, head) + mark(withCommas(size - head - tail)) + cpSlice(text, size - tail);
+}
+
 /** The restart note's list of the user's messages, oldest first, at most SAID_MAX_CHARS, short ones placed first over that; "" for none (ledger.said). */
 export function said(texts, search, dropped = 0) {
   const lines = texts.map(inert);
   if (!lines.length && !dropped) return "";
-  const mark = "([…] marks a cut.";
-  const find = `Full text: ${search})`;
-  const gap = (hidden) => `(Messages left out: ${hidden}. ${find}`;
+  const find = `Full text: ${search}`;
+  const gap = (hidden) => `(Messages left out: ${hidden}. ${find})`;
   const sizes = lines.map(cpLen);
-  let room = SAID_MAX_CHARS - cpLen(SAID_HEAD) - 1 - cpLen(gap(lines.length + dropped)) - 1 - cpLen(mark) - 1;
+  let room = SAID_MAX_CHARS - cpLen(SAID_HEAD) - 1 - cpLen(gap(lines.length + dropped)) - 1 - (SAID_CUT_NOTE.length + 2) - 1;
   if (saidLimit(sizes, room - 3 * lines.length) === null) {
     return [SAID_HEAD, ...lines.map((line) => `- ${line}`), ...(dropped ? [gap(dropped)] : [])].join("\n");
   }
   const short = [...lines.keys()].filter((j) => sizes[j] <= SAID_SHORT_CHARS);
   const long = [...lines.keys()].filter((j) => sizes[j] > SAID_SHORT_CHARS);
   const placed = new Map();
+  let brief = false;
   for (const group of [short, long]) {
     const limit = group === short ? SAID_SHORT_CHARS : saidLimit(group.map((j) => sizes[j]), room - 3 * group.length);
     for (let k = 0; k < group.length; k++) {
       const j = group.at(k % 2 ? k >> 1 : -1 - (k >> 1));
-      const line = `- ${cut(lines[j], limit, " […] ")}`;
+      const line = `- ${cutSaid(lines[j], limit)}`;
       if (cpLen(line) + 1 > room) break;
       placed.set(j, line);
+      brief ||= group === long && limit !== null && limit < SAID_SHORT_CHARS;
       room -= cpLen(line) + 1;
     }
   }
@@ -917,7 +937,8 @@ export function said(texts, search, dropped = 0) {
   // One count, where the first message is missing.
   const at = lines.findIndex((_, j) => !placed.has(j));
   if (hidden) out.splice(at < 0 ? out.length : at, 0, gap(hidden));
-  return [SAID_HEAD, ...out, hidden ? `${mark})` : `${mark} ${find}`].join("\n");
+  const foot = [...(brief ? [SAID_CUT_NOTE] : []), ...(hidden ? [] : [find])].join(" ");
+  return [SAID_HEAD, ...out, ...(foot ? [`(${foot})`] : [])].join("\n");
 }
 
 /** The restart note's pointer list for steps (walk's), at most POINTERS_MAX_CHARS; "" when it lists nothing (ledger.pointers). */
