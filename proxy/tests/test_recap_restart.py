@@ -163,6 +163,19 @@ CHAINS = [
     ("test -f a.py && cat a.py\nls", []),
     ("test -f a.py && cat a.py | head && ls", ["a.py: part"]),
 ]
+# (call, the read entry it leaves) for results the client cut.
+CUT = "line 1\n... [4000 characters truncated] ...\nline 900"
+CUT_READS = [
+    (("Bash", {"command": "cat big.log"}, CUT), "big.log: part"),
+    (("Bash", {"command": "cat big.log"}, "<persisted-output>\nOutput too large (1.2MB)"), "big.log: part"),
+    (("Bash", {"command": "cd /w && cat big.log"}, CUT), "/w/big.log: part"),
+    (("Bash", {"command": "cd /w && sed -n '1,900p' big.log"}, CUT), "/w/big.log: part of lines 1-900"),
+    (("Bash", {"command": "sed -n '1,900p' big.log"}, CUT), "big.log: part of lines 1-900"),
+    (("Bash", {"command": "cat big.log | head -3; ls"}, CUT), "big.log: part"),
+    (("Bash", {"command": "grep -n x big.log; ls"}, CUT), "big.log: searched"),
+    (("Read", {"file_path": "big.log"}, "a\n(File has more lines)"), "big.log: part"),
+    (("Read", {"file_path": "big.log"}, f"{NUMBERED} truncated"), "big.log: lines 40-60"),
+]
 # (command, output, the test line it leaves).
 TEST_LINES = [
     ("cd /w && npm test 2>&1 | tail -5", "2 passed in 1s", "passed: npm test | tail -5"),
@@ -699,6 +712,10 @@ class RecapRestartTests(Base):
             self.assertEqual(reads, [f"- {line}" for line in want], command)
         self.assertEqual(listed([bash("cd /w && cat a.py", "no such file", True)])[0], "")
 
+    def test_a_read_whose_output_was_cut_is_not_whole(self):
+        for call, want in CUT_READS:
+            self.assertTrue(listed([call])[0].endswith(f"Files read:\n- {want}"), (call, listed([call])[0]))
+
     def test_a_failed_edit_leaves_a_read_current(self):
         read = ("Read", {"file_path": "/w/a.py"}, NUMBERED)
         for call in (("Edit", {"file_path": "/w/a.py"}, "no match", True), bash("sed -i s/a/b/ /w/a.py", "denied", True)):
@@ -766,7 +783,7 @@ class RecapRestartTests(Base):
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_the_plugin_lists_the_same_pointers(self):
         cases = [listed(c) for c in (WORK, [], *([bash(c, "x")] for c, _ in CHAINS), *([bash(c, o)] for c, o, _ in TEST_LINES),
-                                     *([bash(c, o, True)] for c, o, _ in FAILED),
+                                     *([bash(c, o, True)] for c, o, _ in FAILED), *([c] for c, _ in CUT_READS),
                                      *([bash("cd /w && sed -i s/a/b/ a.py && npm test", t, e)] for t in REFUSED for e in (True, False)),
                                      [bash(*c) for c in APART], [bash('cd "$D" && echo x > out.txt')], [
             ("Write", {"file_path": "/w/</compact-scratchpad>\x85\u2028\xa0 é😀.py"}, "ok"),

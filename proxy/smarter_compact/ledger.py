@@ -549,6 +549,11 @@ def _grep_files(words):
     return (files if pattern else files[1:]) if numbered else []
 
 
+def _part_of(label):
+    """label for a read whose output is only partly shown."""
+    return "part" if label == "whole" else label if label.startswith("part") or label == "searched" else f"part of {label}"
+
+
 def _chained_reads(parts, folder):
     """[(path, label, written later in the command)] the files a shell command's simple commands (_simple_commands)
     print; [] when it has a loop, condition, subshell or substitution. A read after || may not have run, nor one after
@@ -579,7 +584,7 @@ def _chained_reads(parts, folder):
                 continue
             label = "searched" if kind == "grep" else _range_label(lo, hi, kind)
             if after in ("|", "|&") and kind != "grep":
-                label = "part" if label == "whole" else f"part of {label}"
+                label = _part_of(label)
             out.append((path, label, False))
     return out
 
@@ -653,7 +658,11 @@ def _recorded(steps):
             written[path] = written.pop(path, 0) + 1
         seen = [(path, _range_label(*(_shown_range(text, lo, hi) if kind in READ_TOOLS else (lo, hi)), kind), False)
                 for _, path, lo, hi, kind in (e for e in found if e[0] == "read")] or _chained_reads(parts, folder)
+        cut = TRUNCATED_RE.search(text)
         for path, label, late in () if is_error else seen:
+            # A read tool numbers its lines, so a range it reports is what was shown.
+            if cut and (command or label == "whole"):
+                label = _part_of(label)
             labels = reads[path] = reads.pop(path, {})
             labels.pop(label, None)
             labels[label] = written.get(path, 0) - late

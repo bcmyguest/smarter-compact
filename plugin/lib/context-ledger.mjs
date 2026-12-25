@@ -747,6 +747,9 @@ function grepFiles(w) {
   return numbered ? (pattern ? files : files.slice(1)) : [];
 }
 
+/** label for a read whose output is only partly shown (ledger._part_of). */
+const partOf = (label) => (label === "whole" ? "part" : label.startsWith("part") || label === "searched" ? label : `part of ${label}`);
+
 /** [[path, label, written later in the command]] the files a shell command's simple commands print (ledger._chained_reads). */
 function chainedReads(parts, folder) {
   const out = [];
@@ -769,7 +772,7 @@ function chainedReads(parts, folder) {
       const path = plausible(raw) ? inDir(raw, folder) : null;
       if (path === null) continue;
       let label = kind === "grep" ? "searched" : rangeLabel(lo, hi, kind);
-      if (PIPES.has(after) && kind !== "grep") label = label === "whole" ? "part" : `part of ${label}`;
+      if (PIPES.has(after) && kind !== "grep") label = partOf(label);
       out.push([path, label, false]);
     }
   }
@@ -849,7 +852,10 @@ function recorded(steps) {
     let seen = found.filter((e) => e[0] === "read").map(([, path, lo, hi, kind]) => [path,
       rangeLabel(...(READ_TOOLS.has(kind) ? shownRange(text, lo, hi) : [lo, hi]), kind), false]);
     if (!seen.length) seen = chainedReads(parts, folder);
-    for (const [path, label, late] of isError ? [] : seen) {
+    const isCut = TRUNCATED_RE.test(text);
+    for (const [path, full, late] of isError ? [] : seen) {
+      // A read tool numbers its lines, so a range it reports is what was shown.
+      const label = isCut && (isShell || full === "whole") ? partOf(full) : full;
       const labels = reads.get(path) ?? new Map();
       reads.delete(path);
       reads.set(path, labels);
