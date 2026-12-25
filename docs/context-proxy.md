@@ -11,14 +11,14 @@ The cut is sticky for prompt-cache stability. **OpenCode 2** applies the same ru
 
 Code: `proxy/smarter_compact/`, `proxy/smarter_compact_hook.py`, `proxy/config.yaml`. Tests: `python3 -m unittest discover -s proxy/tests`.
 
-The proxy runs **LiteLLM 1.109.0rc1** (pinned; the first release candidate with PR #41522, needed for Codex ChatGPT pass-through).
+The proxy runs **LiteLLM 1.109.0** (pinned; the first stable release with PR #41522, needed for Codex ChatGPT pass-through).
 
 ## Runtime
 
 | | Docker (default when `docker info` answers) | Native (no Docker, or `SMARTER_COMPACT_PROXY_RUNTIME=native`) |
 | --- | --- | --- |
-| What runs | Container `smarter-compact-proxy`, image `ghcr.io/berriai/litellm:v1.109.0-rc.1`, the installed package's `proxy/` mounted read-only | `litellm` on `PATH`, started detached |
-| Installed by `enable` | `docker pull` of the image | `uv tool install --force 'litellm[proxy]==1.109.0rc1'` when `litellm --version` is missing or another version |
+| What runs | Container `smarter-compact-proxy`, image `ghcr.io/berriai/litellm:v1.109.0`, the installed package's `proxy/` mounted read-only | `litellm` on `PATH`, started detached |
+| Installed by `enable` | `docker pull` of the image | `uv tool install --force 'litellm[proxy]==1.109.0'` when `litellm --version` is missing or another version |
 | After a reboot | Docker restarts it (`--restart always`), before any agent starts | Gone until the next session start or `enable` starts it again |
 | Logs | `docker logs smarter-compact-proxy` (failed `docker` commands also go to `proxy.log`) | `~/.config/smarter-compact/proxy.log` |
 
