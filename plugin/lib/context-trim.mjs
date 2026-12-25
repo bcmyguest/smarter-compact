@@ -16,7 +16,7 @@ import {
   LEDGER_HEAD, LEDGER_MAX, POINTERS_MAX_CHARS, REUSE_PREFIX, SAID_MAX_CHARS, coreId, effects, ledgerBlock, nudgeLine, pointers, reduceLog, runOutcome, said, testCommand, walk,
 } from "./context-ledger.mjs";
 import { SCRATCHPAD_MAX_CHARS, RESTART_GLOSS, SCRATCHPAD_GLOSS, contextRoot, recapRestartOn, sanitizeSessionId, scratchpadMaxChars } from "./context-store.mjs";
-import { blobRef, chain, dropSession, openSession, scheduleEmbedding, storeSettings } from "./session-db.mjs";
+import { blobRef, chain, contentKey, dropSession, openSession, scheduleEmbedding, storeSettings } from "./session-db.mjs";
 
 const SURROGATE_RE = /[\uD800-\uDFFF]/;
 // Python string semantics (code points), so lengths and slices match the proxy's.
@@ -1667,17 +1667,46 @@ export function recapRestartText(sid, pad, names = LEGACY_RECALL_NAMES, cap = SC
     + `<compact-scratchpad>\n${pad.slice(0, cap)}\n</compact-scratchpad>`;
 }
 
-/** The restart note's list of files and test results, from the tool calls in items; proxy restart_pointers. */
-export function restartPointers(items, sid, names = LEGACY_RECALL_NAMES) {
-  return pointers(ledgerSteps(items),
+/** Map of content key to redacted text of the session's rows smart_compact_forget changed; null when the database fails. Proxy _forgotten. */
+function forgottenRows(store, sid) {
+  let file = null;
+  try {
+    file = store.dbPath(sid);
+    return fs.existsSync(file) ? openSession(file).forgotten() : new Map();
+  } catch (error) {
+    if (file) dropSession(file);
+    logFailOpen(error);
+    return null;
+  }
+}
+
+/** The text of a database row, as the store holds it after a forget; proxy _redacted. */
+const redacted = (role, kind, name, text, gone) => (gone.size ? gone.get(contentKey({ role, kind, name, text })) ?? text : text);
+
+/** A call's arguments, as the store holds them after a forget; proxy _redacted_args. */
+function redactedArgs(name, args, gone) {
+  const row = compactJson(args);
+  const text = redacted("assistant", "tool_use", name ?? null, row, gone);
+  if (text === row) return args;
+  try {
+    const value = JSON.parse(text);
+    if (isObject(value)) return value;
+  } catch { /* the string crossed a JSON quote */ }
+  return { input: text };
+}
+
+/** The restart note's list of files and test results, from the tool calls in items; gone: forgottenRows. Proxy restart_pointers. */
+export function restartPointers(items, sid, names = LEGACY_RECALL_NAMES, gone = new Map()) {
+  const steps = ledgerSteps(items);
+  return pointers(gone.size ? steps.map(([j, id, name, args, ...rest]) => [j, id, name, redactedArgs(name, args, gone), ...rest]) : steps,
     `${names.search}(session_id="${sid}", query="<words from the line>", role="all", context=1)`);
 }
 
-/** The restart note's list of the user's messages in items, but for the ones at the `shown` indices; proxy restart_said. */
-export function restartSaid(items, sid, names = LEGACY_RECALL_NAMES, shown = new Set()) {
+/** The restart note's list of the user's messages in items, but for the ones at the `shown` indices; gone: forgottenRows. Proxy restart_said. */
+export function restartSaid(items, sid, names = LEGACY_RECALL_NAMES, shown = new Set(), gone = new Map()) {
   const texts = items.filter((m, j) => !shown.has(j) && userSpoke([m], typedText)).map((m) => parts(m)
     .filter((p) => p?.type !== "tool-result")
-    .map((p) => (typeof p?.text === "string" ? typedText(p.text) : `[${p?.type ?? "part"}]`))
+    .map((p) => (typeof p?.text === "string" ? typedText(redacted("user", "text", null, p.text, gone)) : `[${p?.type ?? "part"}]`))
     .filter((text) => text && !CLIENT_TEXT_RE.test(text)).join("\n")).filter(Boolean);
   return said(texts, `${names.search}(session_id="${sid}", query="<words from the line>", role="user")`);
 }
@@ -2375,8 +2404,10 @@ async function trimSession(request, settings, deps, { original, sid, store, item
           }
           let note = recapRestartText(sid, pad, toolNames, cap);
           // Built once and stored in restart_note, so later requests repeat the same bytes.
+          const forgotten = forgottenRows(store, sid);
           const inView = new Set([first, ...spoken, ...items.keys()].filter((j) => j === first || spoken.has(j) || j >= tail));
-          for (const part of [restartSaid(original, sid, toolNames, inView), restartPointers(original, sid, toolNames)]) {
+          for (const part of forgotten === null ? []
+            : [restartSaid(original, sid, toolNames, inView, forgotten), restartPointers(original, sid, toolNames, forgotten)]) {
             if (part) note = `${note}\n${part}`;
           }
           const goneText = releasedText(gone);

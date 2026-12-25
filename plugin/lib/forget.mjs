@@ -1,7 +1,7 @@
 /**
  * Forget a string (a pasted key, a password, anything the user wants gone) from the context store: every occurrence
- * in a session's rows, their line index, both full-text indexes and vectors, the session's scratchpad, and every blob
- * file is replaced with FORGOTTEN. Whole-session deletion stays the TTL's job (docs/context-store.md, "Retention").
+ * in a session's rows, their line index, both full-text indexes and vectors, the session's scratchpad and saved trim
+ * state, and every blob file is replaced with FORGOTTEN. Whole-session deletion stays the TTL's job (docs/context-store.md, "Retention").
  *
  * A redacted row keeps its seq and chained fingerprint, and its original dedup content key goes to the `forgotten`
  * table: a request that still carries the original text (it may still be in the agent's live context) then matches
@@ -10,16 +10,26 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { inert } from "./context-ledger.mjs";
+import { fingerprint } from "./context-trim.mjs";
+import { writeFileAtomic } from "./file-io.mjs";
 import { connect, contentKey, DB_SUFFIX, OWN_TOOL_RE } from "./session-db.mjs";
 
 export const FORGOTTEN = "[forgotten]";
 export const FORGET_MIN_CHARS = 4;
+const STATE_SUFFIX = ".trim.json";
+// What a restart note puts where it shortens a message, a path or command, and the pad.
+const CUT_MARKS = [" […] ", "…", "\n</compact-scratchpad>"];
+const CUT_MAX_CHARS = 2000;
+const HASH_RE = /^[0-9a-f]{16,64}$/;
 
 const nowIso = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
 
 /** Replace every occurrence of text in one session database; returns the rows changed. */
 export function forgetInSession(file, text, { at = nowIso() } = {}) {
   const db = connect(file);
+  // Tool inputs are stored as JSON, where a quote or line break in text is escaped.
+  const escaped = JSON.stringify(text).slice(1, -1);
   try {
     // Freed pages (old row text, old FTS segments) are zeroed rather than left in the file.
     db.exec("PRAGMA secure_delete = ON");
@@ -27,7 +37,7 @@ export function forgetInSession(file, text, { at = nowIso() } = {}) {
     let changed = 0;
     try {
       const rows = db.prepare("SELECT m.seq, m.role, m.kind, m.name, m.text, f.content_key AS forgotten_key FROM messages m "
-        + "LEFT JOIN forgotten f ON f.message_seq = m.seq WHERE instr(m.text, ?) > 0").all(text);
+        + "LEFT JOIN forgotten f ON f.message_seq = m.seq WHERE instr(m.text, ?) > 0 OR instr(m.text, ?) > 0").all(text, escaped);
       const ftsDelete = db.prepare("INSERT INTO messages_fts (messages_fts, rowid, text) VALUES ('delete', ?, ?)");
       const ftsInsert = db.prepare("INSERT INTO messages_fts (rowid, text) VALUES (?, ?)");
       const update = db.prepare("UPDATE messages SET text = ? WHERE seq = ?");
@@ -40,7 +50,7 @@ export function forgetInSession(file, text, { at = nowIso() } = {}) {
       for (const r of rows) {
         // The first forget records the key of the text the writers stored; later ones keep it.
         remember.run(r.seq, r.forgotten_key || contentKey(r), at);
-        const next = r.text.split(text).join(FORGOTTEN);
+        const next = r.text.split(text).join(FORGOTTEN).split(escaped).join(FORGOTTEN);
         ftsDelete.run(r.seq, r.text);
         update.run(next, r.seq);
         ftsInsert.run(r.seq, next);
@@ -69,6 +79,58 @@ export function forgetInSession(file, text, { at = nowIso() } = {}) {
   }
 }
 
+/** value without text, also where a restart note shows it on one line or cut in the middle. */
+function redactNote(value, text) {
+  let out = value;
+  for (const form of new Set([text, inert(text)])) {
+    if (form.length < FORGET_MIN_CHARS) continue;
+    out = out.split(form).join(FORGOTTEN);
+    for (const mark of CUT_MARKS.filter((m) => out.includes(m))) {
+      for (let n = Math.min(form.length - 1, CUT_MAX_CHARS); n >= FORGET_MIN_CHARS; n--) {
+        out = out.split(form.slice(0, n) + mark).join(FORGOTTEN + mark).split(mark + form.slice(-n)).join(mark + FORGOTTEN);
+      }
+    }
+  }
+  return out;
+}
+
+/** Redact the strings of a session's trim state (its restart note); pads: the pad's text before and after. */
+function redactState(file, text, pads) {
+  let body;
+  try {
+    body = fs.readFileSync(file, "utf8");
+  } catch {
+    return false;
+  }
+  let state;
+  try {
+    state = JSON.parse(body);
+  } catch {
+    // The writers start afresh from an unreadable file.
+    if (body.includes(text)) fs.rmSync(file);
+    return body.includes(text);
+  }
+  const [padBefore, padAfter] = pads.map(fingerprint);
+  // Keys and hashes are the state's own, so a short text that matches one leaves them.
+  const clean = (value) => {
+    if (typeof value === "string") return value === padBefore ? padAfter : HASH_RE.test(value) ? value : redactNote(value, text);
+    if (Array.isArray(value)) return value.map(clean);
+    return value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, clean(v)])) : value;
+  };
+  const next = JSON.stringify(clean(state));
+  if (next === JSON.stringify(state)) return false;
+  writeFileAtomic(file, next);
+  return true;
+}
+
+function readText(file) {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return "";
+  }
+}
+
 function redactFile(file, text) {
   let body;
   try {
@@ -85,7 +147,7 @@ function redactFile(file, text) {
 /**
  * Forget text from the store under root. sessionIds: the sessions to clean, or null for every session. Blob files
  * are shared across sessions (content-addressed), so every blob containing the text is redacted either way.
- * Returns { sessions: [{session_id, rows}], blobs, scratchpads }.
+ * Returns { sessions: [{session_id, rows}], blobs, scratchpads, notes }, notes counting the trim states changed.
  */
 export function forgetText(root, text, { sessionIds = null, at } = {}) {
   if (typeof text !== "string" || text.length < FORGET_MIN_CHARS) {
@@ -116,6 +178,17 @@ export function forgetText(root, text, { sessionIds = null, at } = {}) {
   try { names = fs.readdirSync(blobDir); } catch { /* none */ }
   for (const name of names) if (name.endsWith(".txt") && redactFile(path.join(blobDir, name), text)) blobs++;
   let scratchpads = 0;
-  for (const sid of ids) if (redactFile(path.join(root, "scratchpad", `${sid}.md`), text)) scratchpads++;
-  return { sessions, blobs, scratchpads };
+  let notes = 0;
+  // A session may have a trim state and no database.
+  let states = ids;
+  if (!sessionIds) {
+    try { states = fs.readdirSync(dir).filter((f) => f.endsWith(STATE_SUFFIX)).map((f) => f.slice(0, -STATE_SUFFIX.length)); } catch { /* none */ }
+  }
+  for (const sid of new Set([...ids, ...states])) {
+    const pad = path.join(root, "scratchpad", `${sid}.md`);
+    const before = readText(pad);
+    if (redactFile(pad, text)) scratchpads++;
+    if (redactState(path.join(dir, `${sid}${STATE_SUFFIX}`), text, [before, readText(pad)])) notes++;
+  }
+  return { sessions, blobs, scratchpads, notes };
 }

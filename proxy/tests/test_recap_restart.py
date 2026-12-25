@@ -48,6 +48,10 @@ const m = await import(process.argv[1]);
 const items = JSON.parse(process.argv[2]).map((t) => ({ role: "user", content: [{ type: "text", text: t }] }));
 console.log(JSON.stringify(items.map((x) => m.restartSaid([x], "s"))));
 """
+FORGET_JS = """
+const m = await import(process.argv[1]);
+m.forgetText(process.argv[2], process.argv[3]);
+"""
 LIB = Path(__file__).resolve().parents[2] / "plugin" / "lib"
 RULE = "never edit config.py"
 # Claude Code 2.1.353's wrapper around a message the user sends while the agent works.
@@ -417,6 +421,55 @@ class RecapRestartTests(Base):
         out = subprocess.run(["node", "--input-type=module", "-e", RESTART_SAID_JS, (LIB / "context-trim.mjs").as_uri(),
                               json.dumps([t for t, _ in CLIENT_TEXTS])], capture_output=True, check=True, encoding="utf-8").stdout
         self.assertEqual([x.split("\n")[1:] for x in json.loads(out)], [[f"- {t}" for t in want] for _, want in CLIENT_TEXTS])
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_a_forgotten_string_stays_out_of_every_restart_note(self):
+        secret = 'pw "x"\n<b>9'
+        say = {"anthropic_messages": lambda t: {"role": "user", "content": [{"type": "text", "text": t}]},
+               "acompletion": lambda t: {"role": "user", "content": t},
+               "aresponses": lambda t: {"type": "message", "role": "user", "content": [{"type": "input_text", "text": t}]}}
+        run = {"command": f"npm test '{secret}'"}
+        ran = {"anthropic_messages": [
+                   {"role": "assistant", "content": [{"type": "tool_use", "id": "c1", "name": "Bash", "input": run}]},
+                   {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c1", "content": "1 passed in 1s"}]}],
+               "acompletion": [{"role": "assistant", "content": None, "tool_calls": [
+                   {"id": "c1", "type": "function", "function": {"name": "Bash", "arguments": json.dumps(run)}}]},
+                   {"role": "tool", "tool_call_id": "c1", "content": "1 passed in 1s"}],
+               "aresponses": [{"type": "function_call", "call_id": "c1", "name": "Bash", "arguments": json.dumps(run)},
+                              {"type": "function_call_output", "call_id": "c1", "output": "1 passed in 1s"}]}
+        for shape, user in say.items():
+            self.ctx = Path(self.tmp.name) / shape
+            key = "input" if shape == "aresponses" else "messages"
+
+            def answer(t):
+                return {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": t}]} \
+                    if key == "input" else {"role": "assistant", "content": t}
+
+            def send(msgs):
+                tool = {"type": "function", "function": {"name": "smart_compact_scratchpad"}} if shape == "acompletion" \
+                    else {"type": "function", "name": "smart_compact_scratchpad"}
+                request = {**anth_request([]), key: copy.deepcopy(msgs), "tools": [tool]}
+                if key == "input":
+                    del request["messages"]
+                return self.run_req(request, shape, recap_restart=True, scratchpad=True, trim_at_tokens=3000, trim_to_tokens=200)
+
+            msgs = [user("THE TASK"), answer("ok"), user(f"the password is {secret} ok"), answer("noted"), *ran[shape], answer("a" * 14000)]
+            for n in (1, 2):
+                msgs = [*msgs, user(f"ask {n}")]
+                send(msgs)
+                self.pad(f"{PAD}{secret if n == 1 else ''} round {n}\n")
+                msgs = [*msgs, answer("done"), user(f"go on {n}")]
+                self.assertEqual(send(msgs)[key][-1], msgs[-1])
+                self.assertEqual(len(self.events("recap_restart")), n, shape)
+                if n == 1:
+                    subprocess.run(["node", "--input-type=module", "-e", FORGET_JS, (LIB / "forget.mjs").as_uri(), str(self.ctx), secret],
+                                   check=True, capture_output=True)
+                sent = json.dumps(send([*msgs, answer("b")])[key], ensure_ascii=False)
+                self.assertIn("the password is [forgotten] ok", sent, shape)
+                self.assertIn("passed: npm test '[forgotten]'", sent, shape)
+                self.assertNotIn("9 ok", sent, shape)
+                self.assertNotIn("pw ", sent, shape)
+                msgs = [*msgs, answer("c" * 14000)]
 
     def test_calls_made_with_the_pad_write_keep_their_results(self):
         msgs = ask(anth_history(4), 0)

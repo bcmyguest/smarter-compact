@@ -206,6 +206,12 @@ class SessionDB:
         self.flags.update(self.conn.execute("SELECT seq, in_context FROM messages"))
         self.data_version = version
 
+    def forgotten(self):
+        """{original content key: redacted text} of the rows smart_compact_forget changed."""
+        with self.lock:
+            return dict(self.conn.execute(
+                "SELECT f.content_key, m.text FROM forgotten f JOIN messages m ON m.seq = f.message_seq"))
+
     def _keys(self, rows):
         """Dedup key of each row of one request, in order."""
         seen = {}

@@ -228,7 +228,7 @@ export function runContextCommand(argv, { home = process.env.HOME, log = console
       const r = forgetText(contextRoot(home), text, { sessionIds });
       const rows = r.sessions.reduce((n, s) => n + s.rows, 0);
       const changed = r.sessions.filter((s) => s.rows > 0).length;
-      log.log(`forgot ${rows} row(s) in ${changed} of ${r.sessions.length} session(s), ${r.blobs} blob(s), ${r.scratchpads} scratchpad(s)`);
+      log.log(`forgot ${rows} row(s) in ${changed} of ${r.sessions.length} session(s), ${r.blobs} blob(s), ${r.scratchpads} scratchpad(s), ${r.notes} saved note(s)`);
       log.log("Copies outside the store are untouched: the agent's live context and its own transcript files.");
       return 0;
     } catch (error) {

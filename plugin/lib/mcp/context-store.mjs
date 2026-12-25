@@ -198,9 +198,9 @@ export const CONTEXT_STORE_MCP_TOOLS = [
     description:
       "Only when the user asks you to forget something (a pasted key, password or other secret): replace every "
       + `occurrence of text in the stored context with ${FORGOTTEN}, in message rows, their search indexes and vectors, `
-      + "blob files and scratchpads. Pass session_id to clean one session; omit it to clean every session. It cannot "
+      + "blob files, scratchpads and saved trim notes. Pass session_id to clean one session; omit it to clean every session. It cannot "
       + "reach copies outside the store: tell the user the text is still in your live context until it is trimmed, and in "
-      + "the agent's own transcript files. Returns how many rows, blobs and scratchpads changed.",
+      + "the agent's own transcript files. Returns how many rows, blobs, scratchpads and notes changed.",
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: "object",
@@ -806,12 +806,13 @@ function forget(args, env) {
   const r = forgetText(contextRoot(env), args.text, { sessionIds });
   const rows = r.sessions.reduce((n, s) => n + s.rows, 0);
   return {
-    forgotten: rows + r.blobs + r.scratchpads > 0,
+    forgotten: rows + r.blobs + r.scratchpads + r.notes > 0,
     rows,
     sessions_changed: r.sessions.filter((s) => s.rows > 0).map((s) => s.session_id),
     sessions_searched: r.sessions.length,
     blobs: r.blobs,
     scratchpads: r.scratchpads,
+    notes: r.notes,
     note: "Copies outside the store are untouched: the live context until it is trimmed, and the agent's own transcript files.",
   };
 }

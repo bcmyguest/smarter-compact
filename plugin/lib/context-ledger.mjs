@@ -624,7 +624,7 @@ export function ledgerBlock(state, reserve = 0) {
 const oneLine = (value) => cut(inert(value), POINTER_MAX_CHARS, "…");
 
 /** value on one line, opening no tag and no marker of ours (ledger._inert). */
-const inert = (value) => strip(value.replace(BLANK_RE, " "), " ").replace(TAG_OPEN_RE, "‹");
+export const inert = (value) => strip(value.replace(BLANK_RE, " "), " ").replace(TAG_OPEN_RE, "‹");
 
 /** text, or its start and end around mark when it is longer than limit (ledger._cut). */
 function cut(text, limit, mark) {

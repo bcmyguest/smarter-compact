@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { forgetText } from "../plugin/lib/forget.mjs";
 import { RESTART_LABEL, recapInstruction, recallToolNames, trimContext, trimSettings } from "../plugin/lib/context-trim.mjs";
 import { rmHome } from "./rm-home.mjs";
 
@@ -254,6 +255,28 @@ test("a message sent mid-turn with a reminder tag stays in the restart view", wi
   const view = await run(home, reply(msgs, 1), { CONTEXT_TRIM_AT_TOKENS: "1000" });
   assert.equal(events(home, "recap_restart").length, 1);
   assert.deepEqual(view.slice(1), [sent, ...reply([], 1)]);
+}));
+
+test("a forgotten string stays out of every restart note", withHome(async (home) => {
+  const at = { CONTEXT_TRIM_AT_TOKENS: "3000" };
+  const secret = 'pw "x"\n<b>9';
+  let msgs = worked([textMsg("user", "THE TASK"), textMsg("assistant", "ok"), textMsg("user", `the password is ${secret} ok`)],
+    [["bash", { command: `npm test '${secret}'` }, "1 passed in 1s"]]);
+  msgs.push(textMsg("assistant", "a".repeat(14000)));
+  for (const n of [1, 2]) {
+    msgs = ask(msgs, n);
+    await run(home, msgs, at);
+    writePad(home, `${PAD}${n === 1 ? secret : ""} round ${n}\n`);
+    msgs = [...msgs, textMsg("assistant", "done"), textMsg("user", `go on ${n}`)];
+    await run(home, msgs, at);
+    assert.equal(events(home, "recap_restart").length, n);
+    if (n === 1) forgetText(ctx(home), secret);
+    const note = (await run(home, [...msgs, textMsg("assistant", "b")], at))[0].content[0].text;
+    assert.ok(note.includes("- the password is [forgotten] ok\n"), note);
+    assert.ok(note.includes("- passed: npm test '[forgotten]'"), note);
+    assert.ok(!note.includes("pw "), note);
+    msgs = [...msgs, textMsg("assistant", "c".repeat(14000))];
+  }
 }));
 
 test("the restart note lists files and test results, unchanged by later work", withHome(async (home) => {

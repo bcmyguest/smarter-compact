@@ -27,6 +27,8 @@ from .adapters import (
     SHORT_TTL_SECONDS,
     AnthropicAdapter,
     UnsupportedCallType,
+    _compact_json,
+    _json_args,
     _plain_text,
     adapter_for,
     strip_reminders,
@@ -496,19 +498,53 @@ def recap_restart_text(sid, pad, names=None, cap=SCRATCHPAD_MAX_CHARS):
     )
 
 
-def restart_pointers(adapter, items, sid, names=None):
-    """The restart note's list of files and test results, from the tool calls in items (ledger.pointers)."""
-    names = names or _LEGACY_NAMES
-    return ledger_mod.pointers(_ledger_steps(adapter, items), f'{names["search"]}(session_id="{sid}", query="<words from the line>", role="all", context=1)')
+def _forgotten(store, sid):
+    """{content key: redacted text} of the session's rows smart_compact_forget changed; None when the database fails."""
+    path = store.db_path(sid)
+    try:
+        return sessiondb.open_session(path).forgotten() if path.exists() else {}
+    except Exception as exc:
+        sessiondb.drop_session(path)
+        _log_error(exc)
+        return None
 
 
-def restart_said(adapter, items, sid, names=None, shown=()):
-    """The restart note's list of the user's messages in items, but for the ones at the `shown` indices (ledger.said)."""
+def _redacted(row, gone):
+    """The text of an adapter row, as the store holds it after a forget."""
+    return gone.get(sessiondb.content_key(dict(zip(("role", "kind", "name", "text"), row))), row[3])
+
+
+def _redacted_args(name, args, gone):
+    """A call's arguments, as the store holds them after a forget."""
+    for value in (args, args.get("input")):  # a Responses custom tool's row holds its raw input
+        row = ("assistant", "tool_use", name, _compact_json(value))
+        text = _redacted(row, gone)
+        if text != row[3]:
+            parsed = _json_args(text)
+            return parsed if isinstance(parsed, dict) else {"input": text}
+    return args
+
+
+def restart_pointers(adapter, items, sid, names=None, gone=None):
+    """The restart note's list of files and test results, from the tool calls in items (ledger.pointers); gone: _forgotten."""
+    names, steps = names or _LEGACY_NAMES, _ledger_steps(adapter, items)
+    if gone:
+        steps = [(j, rid, name, _redacted_args(name, args, gone), *rest) for j, rid, name, args, *rest in steps]
+    return ledger_mod.pointers(steps, f'{names["search"]}(session_id="{sid}", query="<words from the line>", role="all", context=1)')
+
+
+def restart_said(adapter, items, sid, names=None, shown=(), gone=None):
+    """The restart note's list of the user's messages in items, but for the ones at the `shown` indices (ledger.said);
+    gone: _forgotten."""
     names, texts = names or _LEGACY_NAMES, []
     for j, x in enumerate(items):
         if j in shown or not _user_spoke(adapter, [x], typed_text):
             continue
         content, own = x.get("content"), []
+        rows = adapter.rows(x, {}) if gone else []
+        clean = [_redacted(row, gone) for row in rows]
+        if clean != [row[3] for row in rows]:
+            content = [text for row, text in zip(rows, clean) if row[0] == "user"]
         for b in content if isinstance(content, list) else [content]:
             text = b.get("text") if isinstance(b, dict) else b
             if isinstance(b, dict) and b.get("type") == "tool_result":
@@ -1878,8 +1914,10 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
                     note = recap_restart_text(sid, pad, pad_names, cap)
                     # Built once and stored in restart_note, so later requests repeat the same bytes.
                     shown = {first, *spoken, *range(tail, len(items))}
-                    for part in (restart_said(adapter, original, sid, pad_names, shown),
-                                 restart_pointers(adapter, original, sid, pad_names)):
+                    forgotten = _forgotten(store, sid)
+                    for part in () if forgotten is None else (
+                            restart_said(adapter, original, sid, pad_names, shown, forgotten),
+                            restart_pointers(adapter, original, sid, pad_names, forgotten)):
                         if part:
                             note = f"{note}\n{part}"
                     gone = _released_text(adapter, items)

@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { chain, closeSessions, openSession, packVector } from "../plugin/lib/session-db.mjs";
+import { fingerprint } from "../plugin/lib/context-trim.mjs";
 import { FORGOTTEN, forgetText } from "../plugin/lib/forget.mjs";
 import { callContextStoreTool } from "../plugin/lib/mcp/context-store.mjs";
 import { runContextCommand } from "../plugin/lib/context-config.mjs";
@@ -45,7 +46,7 @@ test("forget redacts rows, lines, both indexes, vectors, blobs and the scratchpa
   const { ctx } = root();
   const file = seed(ctx);
   const r = forgetText(ctx, SECRET, { sessionIds: ["s1"] });
-  assert.deepEqual(r, { sessions: [{ session_id: "s1", rows: 2 }], blobs: 1, scratchpads: 1 });
+  assert.deepEqual(r, { sessions: [{ session_id: "s1", rows: 2 }], blobs: 1, scratchpads: 1, notes: 0 });
   closeSessions();
   for (const { text } of all(file, "SELECT text FROM messages")) assert.equal(text.includes(SECRET), false);
   assert.equal(all(file, "SELECT text FROM messages WHERE seq = 1")[0].text, `here is the key\n${FORGOTTEN}\nuse it for staging`);
@@ -63,6 +64,46 @@ test("forget redacts rows, lines, both indexes, vectors, blobs and the scratchpa
   for (const f of [file, `${file}-wal`]) {
     if (fs.existsSync(f)) assert.equal(fs.readFileSync(f).includes(Buffer.from(SECRET)), false, f);
   }
+});
+
+test("forget finds the text in a tool input, where JSON escapes it", () => {
+  const { ctx } = root();
+  const file = path.join(ctx, "sessions", "s1.db");
+  const secret = 'pa"ss\nword';
+  openSession(file).sync(store([{ role: "assistant", kind: "tool_use", name: "Bash", text: JSON.stringify({ command: `login '${secret}'` }) }]), null, TS);
+  assert.equal(forgetText(ctx, secret).sessions[0].rows, 1);
+  closeSessions();
+  assert.equal(all(file, "SELECT text FROM messages")[0].text, `{"command":"login '${FORGOTTEN}'"}`);
+});
+
+test("forget cleans the saved trim state, cut and one-line copies included", () => {
+  const { ctx } = root();
+  seed(ctx);
+  const secret = 'pa"ss\n<b>\u00e9-0123456789';
+  const listed = 'pa"ss \u2039b>\u00e9-0123456789';
+  const pad = `key: ${secret}`;
+  fs.writeFileSync(path.join(ctx, "scratchpad", "s1.md"), pad);
+  const state = (sid) => path.join(ctx, "sessions", `${sid}.trim.json`);
+  const note = `${pad}\n- said ${listed} ok\n- start ${listed.slice(0, 9)} […] ${listed.slice(-8)} end\n- /w/${listed.slice(0, 12)}…tail`;
+  const value = { version: 1, pad_cap: 6000, threads: { "a:1": { restart_note: note, restart_fp: "0123456789abcdef", recap: fingerprint(pad) } } };
+  for (const sid of ["s1", "no-db"]) fs.writeFileSync(state(sid), JSON.stringify(value), { mode: 0o600 });
+  assert.equal(forgetText(ctx, secret).notes, 2);
+  for (const sid of ["s1", "no-db"]) {
+    const after = JSON.parse(fs.readFileSync(state(sid), "utf8"));
+    const clean = `key: ${FORGOTTEN}`;
+    assert.deepEqual(after, { ...value, threads: { "a:1": { ...value.threads["a:1"],
+      restart_note: `${clean}\n- said ${FORGOTTEN} ok\n- start ${FORGOTTEN} […] ${FORGOTTEN} end\n- /w/${FORGOTTEN}…tail`,
+      // A redacted pad is no new pad write.
+      ...(sid === "s1" ? { recap: fingerprint(clean) } : {}) } } });
+    assert.equal(fs.statSync(state(sid)).mode & 0o777, 0o600);
+  }
+  assert.deepEqual(fs.readdirSync(path.join(ctx, "sessions")).filter((f) => f.endsWith(".tmp")), []);
+  // A string that is also part of a hash or a key name leaves the state readable.
+  assert.equal(forgetText(ctx, "0123").notes, 0);
+  assert.equal(forgetText(ctx, "thread").notes, 0);
+  fs.writeFileSync(state("s1"), `{"threads": "${SECRET}`);
+  assert.equal(forgetText(ctx, SECRET, { sessionIds: ["s1"] }).notes, 1);
+  assert.equal(fs.existsSync(state("s1")), false);
 });
 
 test("forget gives a call to the store's own tools no lines", () => {
@@ -117,7 +158,7 @@ test("context forget on the command line", () => {
   process.env.SMARTER_COMPACT_STATE_DIR = state;
   try {
     assert.equal(runContextCommand(["forget", "--session", "s1", SECRET], { home: os.tmpdir(), log }), 0);
-    assert.match(lines[0], /^forgot 2 row\(s\) in 1 of 1 session\(s\), 1 blob\(s\), 1 scratchpad\(s\)$/);
+    assert.match(lines[0], /^forgot 2 row\(s\) in 1 of 1 session\(s\), 1 blob\(s\), 1 scratchpad\(s\), 0 saved note\(s\)$/);
     assert.equal(runContextCommand(["forget"], { home: os.tmpdir(), log }), 2);
   } finally {
     if (prev === undefined) delete process.env.SMARTER_COMPACT_STATE_DIR;
