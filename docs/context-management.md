@@ -1,6 +1,6 @@
 # How it works
 
-Context management (smart compaction) keeps long coding-agent sessions under a token limit without an LLM summary. Every message goes into a local SQLite session store. Older turns leave the context, and the next kept turn carries a pointer to them. The agent searches the store when it needs a detail back.
+Context management (smart compaction) keeps long coding-agent sessions under a token limit without a separate summary call. Every message goes into a local SQLite session store. At the limit, the agent writes a scratchpad, and the context restarts from the task, the scratchpad and the newest step. The agent searches the store when it needs an older detail back. If it writes no scratchpad, a [trim](context-store.md#trim) removes older turns instead.
 
 <p align="center">
 <picture>
