@@ -130,7 +130,7 @@ const CLIENT_TEXT_RE = new RegExp("^(?:(?:Stop|TeammateIdle|TaskCreated|TaskComp
   + "|(?:A peer session|The [^\\n]+ plugin) sent a message while you were working:"
   + "|Base directory for this skill: |Tool loaded\\.(?:\\n\\[id:[^\\]\\n]+\\])*$|<teammate-message teammate_id="
   + "|<(?:task-notification|local-command-[a-z]+|bash-(?:stdout|stderr|exit-code)|user-prompt-submit-hook|environment_context"
-  + "|turn_aborted)>)");
+  + "|turn_aborted|skill|subagent_notification)>|# AGENTS\\.md instructions(?: for [^\\n]+)?\\n)");
 /** Tool results that hold words the user typed: a rejection with a reason, and a question tool's answers; proxy _REJECT_REASON_RE, _ANSWER_RE. */
 const REJECT_REASON_RE = new RegExp("^(?:The user doesn't want to proceed with this tool use\\.[^\\n]* the user said:\\n"
   + "|Permission for this tool use was denied\\.[^\\n]* The user said:\\n)");
