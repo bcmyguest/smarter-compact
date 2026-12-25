@@ -20,3 +20,7 @@ native's 262. The text stays if `steps` costs less than `lean` ($0.215) and fixe
 Every session counts. One run; the text is not tuned on these tasks afterwards.
 
 **Limits.** One session a task, so a difference of a few cents can be chance. Native could be given the same sentence in its own prompt; this run does not test that.
+
+## Result
+
+`steps` cost $0.198 a session, with 127 requests, and fixed 280 of 298. The text stays (below $0.215, 4 tickets fewer than `lean`). It does not reach native: $0.198 is above $0.186.

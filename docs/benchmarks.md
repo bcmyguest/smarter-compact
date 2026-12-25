@@ -1,6 +1,12 @@
 # Benchmarks
 
-On ContextBench with Claude Haiku 5.5, smart compaction cost 85% less than keeping everything, averaged over four task sizes, and scored higher on every log-triage size. On kv-store every setting scored 1.00. Native compaction never fired there. Held to a 100K limit in [long bug-fixing sessions](#long-sessions-that-return-to-the-same-files-2026-12-24), it cost less than smart compaction. The opt-in [recap restart](#recap-restart-recall-bug-fixing-and-early-instructions-2026-12-25) narrows that gap but does not close it.
+On ContextBench with Claude Haiku 5.5, smart compaction cost 85% less than keeping everything, averaged over four task sizes, and scored higher on every log-triage size. On kv-store every setting scored 1.00. Native compaction never fired there.
+
+In [long bug-fixing sessions](#long-sessions-that-return-to-the-same-files-2026-12-24), the result depends on when Claude Code compacts:
+
+- **Left at its default,** Claude Code cost $1.43 a session and Smarter Compact $0.19, on the same four tasks. They fixed 146 and 140 of 148 bugs.
+- **With a 250K window,** Claude Code cost $0.82 and Smarter Compact $0.20, over eight tasks. They fixed 288 and 280 of 298.
+- **Held under 100K,** Claude Code is still cheaper: $0.17 against $0.20. It fixed 262 of 298.
 
 The benchmark is [ContextBench](https://github.com/RulinShao/ContextBench) (Context Language Models, [arXiv:2609.37725](https://arxiv.org/abs/2609.37725), [Hugging Face dataset](https://huggingface.co/datasets/context-language-model/ContextBench)). `kv-store` asks for earlier values; `log-triage` asks lookup and count questions. Three settings ran on the same held-out seeds through Claude Code in headless strict mode, which has no Bash or file tools:
 
@@ -30,7 +36,7 @@ Source: [ContextBench](https://github.com/RulinShao/ContextBench) synthetic task
 
 # Time
 
-Native compaction never fired. The largest prompt reached 764,310 tokens, below Claude Code's default auto-compact point of about 967K for Haiku 5.5, so the default native setting acts as a second keep-everything setting. Forced to compact near 120K, native compaction scored 0.028–0.333 on the log tasks ([results](context-research.md#sensitivity-arm-native-compaction-at-a-153k-window-e-native-153k)). The usage log does not show which request paid for a new trim, so these runs give no trim-latency estimate.
+Native compaction never fired. The largest prompt reached 764,310 tokens, below Claude Code's default auto-compact point at the time (about 967K for Haiku 5.5; now near 400K), so the default native setting acts as a second keep-everything setting. Forced to compact near 120K, native compaction scored 0.028–0.333 on the log tasks ([results](context-research.md#sensitivity-arm-native-compaction-at-a-153k-window-e-native-153k)). The usage log does not show which request paid for a new trim, so these runs give no trim-latency estimate.
 
 <p align="center">
 <picture>
@@ -131,41 +137,47 @@ How trimming works: [How it works](context-management.md).
 
 # Long sessions that return to the same files (2026-12-24)
 
-Claude Haiku 5.5 fixed 37 or 38 planted bugs per session across eight modules, one session per setup and task. All four setups ran on the first four tasks:
+Claude Haiku 5.5 fixed 37 or 38 planted bugs per session across eight modules, one session per setup and task. These setups ran on the first four tasks:
 
 <p align="center">
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="media/longrun-setups-dark.png" />
-<img src="media/longrun-setups.png" alt="Tickets fixed of 148 and cost per session: keep everything 146, $1.43; native compaction with a 100K limit 142, $0.20; Smarter Compact 0.13.0 141, $1.99; this version 136, $0.28" width="720" />
+<img src="media/longrun-setups.png" alt="Bugs fixed of 148 and cost per session: Claude Code by default 146, $1.43; with a 250K window 141, $0.85; under 100K 142, $0.20; Smarter Compact 0.13.0 141, $1.99; this version 140, $0.19" width="720" />
 </picture>
 </p>
 
-| Setup, first four tasks | Tickets fixed | Source lines shown again (mean) | Cost (mean) |
-|---|---|---|---|
-| Keep everything (Claude Code alone) | 146 of 148 | 310 | $1.43 |
-| Native compaction under 100K | 142 of 148 | 1,143 | $0.20 |
-| v0.13.0 | 141 of 148 | 2,038 | $1.99 |
-| This version | 136 of 148 | 1,412 | $0.28 |
+| Setup, first four tasks | Bugs fixed | Cost (mean) |
+|---|---|---|
+| Claude Code, default | 146 of 148 | $1.43 |
+| Claude Code, 250K window | 141 of 148 | $0.85 |
+| Claude Code, under 100K | 142 of 148 | $0.20 |
+| Smarter Compact 0.13.0 | 141 of 148 | $1.99 |
+| Smarter Compact, old trim | 136 of 148 | $0.28 |
+| **Smarter Compact, this version** | 140 of 148 | $0.19 |
 
-Two setups also ran on four fresh tasks:
+By default Claude Code compacts Haiku 5.5 [near 400K tokens](https://code.claude.com/docs/en/model-config.md#haiku-55-context-window-and-pricing). These sessions peaked below that, so it kept everything. With a 250K window it compacted once a session, near 217K.
+
+Four setups also ran on four fresh tasks:
 
 | Setup | First four | Fresh four | All eight | Cost (mean of eight) |
 |---|---|---|---|---|
-| Native compaction under 100K | 142 of 148 | 120 of 150 | 262 of 298 | $0.17 |
-| This version | 136 of 148 | 132 of 150 | 268 of 298 | $0.25 |
+| Claude Code, 250K window | 141 of 148 | 147 of 150 | 288 of 298 | $0.82 |
+| Claude Code, under 100K | 142 of 148 | 120 of 150 | 262 of 298 | $0.17 |
+| Smarter Compact, old trim | 136 of 148 | 132 of 150 | 268 of 298 | $0.25 |
+| **Smarter Compact, this version** | 140 of 148 | 140 of 150 | 280 of 298 | $0.20 |
 
-- **Native compaction costs less.** It was cheaper on seven of eight tasks. Its ticket total is lower because of one session that stopped with 27 tickets open; on each of the other seven tasks it fixed at least as many.
-- **This version is far cheaper than v0.13.0** and reads fewer lines again. It fixed 5 fewer tickets; an earlier build with the same trim settings fixed 140, so part of that gap may be chance.
+- **Claude Code held under 100K costs less.** Its lower total comes from one session that stopped with 27 bugs open; without that task it fixed 252 of 261 and this version 244.
+- **The extra cost is extra steps.** Every step sends the context again. This version takes about 127 requests a session against 102, though that native session that stopped early lowers the 102.
 - **Most of the saving is Haiku's price step** at 100K tokens. At the lower rate throughout, keeping everything costs $0.33 a session and v0.13.0 $0.58.
 - **Tried and not adopted:** trimming to 25K with longer notes saved 24% on the first four tasks, then cost 15% more on the fresh four. Restarting from the notes fixed 145 of 148 at $0.28, but failed the cost rule written beforehand and has not been checked on fresh tasks.
 
-One model, one repository, one session per setup and task. "This version" was measured on three successive builds of this release (task 1, tasks 2–4, fresh tasks) with the same trim settings. Plan, rows and limits: [bench/longrun](../bench/longrun/README.md).
+One model, one repository, one session per setup and task, so a few bugs or cents can be chance. "This version" was measured just before a fix for sub-agents that share one notes file; one more session on the fixed build fixed 35 of 37 for $0.22 and is not in the tables. "Old trim" was measured on three successive builds. Plan, rows and limits: [bench/longrun](../bench/longrun/README.md).
 
 # Recap restart: recall, bug fixing and early instructions (2026-12-25)
 
-The [recap restart](context-management.md#recap-restart) (`CONTEXT_RECAP_RESTART=1`) keeps the task, the agent's note, the user's words, pointers and the newest step. Three tests compared it with native compaction held under 100K and with the default trim, all with Claude Haiku 5.5. The rules were written before the sessions ran. **It passed one of three, so it stays off by default.**
+The [recap restart](context-management.md#recap-restart) keeps the task, the agent's note, the user's words, pointers and the newest step. Three tests compared it with native compaction held under 100K and with the trim that was the default until now, all with Claude Haiku 5.5. The rules were written before the sessions ran. They compared the restart with native compaction, and it passed one test of three. **It is the default anyway** (`CONTEXT_RECAP_RESTART=0` turns it off), a decision made after the results: it did better than the old trim in two tests and as well on recall answers, where it costs more. Against native compaction it still costs more.
 
-| Test | Native compaction | Default trim | Recap restart | Rule for the restart |
+| Test | Native compaction | Old trim | Recap restart | Rule for the restart |
 |---|---|---|---|---|
 | Recall without file or shell tools: right answers of 288 | 14 | 288 | 288 | At least 20 points above native on the log tasks: **passed** (+94, 95% interval 91 to 98) |
 | Bug fixing: tickets fixed of 298 | 262 | 268 | 284 | At most 9 fewer than native: passed |
@@ -174,9 +186,16 @@ The [recap restart](context-management.md#recap-restart) (`CONTEXT_RECAP_RESTART
 | The same sessions: tickets fixed of 260 | 248 | 244 | 245 | At most 3 points fewer than native: passed |
 | The same sessions: cost | $0.176 | $0.218 | $0.202 | At most 10% above native: **failed** (+14%) |
 
-- **Recall is where Smarter Compact wins,** with the default trim as much as with the restart. Agents had no file or shell tools there. With them, Claude Code can search its own saved transcript, and it did in a trial of the third test. The recall result therefore says nothing about everyday Claude Code use.
-- **The restart costs less than the default trim** in the bug-fixing tests, and more in the recall test ($0.228 a session against $0.203; native $0.185).
+- **Recall is where Smarter Compact wins,** with the old trim as much as with the restart. Agents had no file or shell tools there. With them, Claude Code can search its own saved transcript, and it did in a trial of the third test. The recall result therefore says nothing about everyday Claude Code use.
+- **The restart costs less than the old trim** in the two tests that fix bugs, and more in the recall test ($0.228 a session against $0.203; native $0.185).
 - **The bug-fixing lead over native comes from one session** that stopped with 27 tickets open. On the other seven tasks native fixed 252 of 261 and the restart 248.
 - **The third test had no room to pass.** Native kept 0.982 of a possible 1, so nothing could score 0.10 above it.
 
-Sessions per setup: 12 for recall, 8 for bug fixing, 8 for early instructions. In the bug-fixing row, native and the default trim ran earlier, and the default trim on older builds. The restart sessions ran on the build before a wording fix to the note and a test fix; nothing else changed before release. Plans and rows: [recall](../bench/recall/PLAN.md), [bug fixing](../bench/longrun/PLAN-lean.md), [early instructions](../bench/mixed/PLAN.md).
+## Fewer steps, and a 250K window
+
+Two follow-ups ran the same day, with rules written first.
+
+- **Asking for fewer steps.** The restart cost more than native because the agent took more steps. The system notice and the restart note now ask it to group tool calls that do not depend on each other. Requests fell from 159 to 127 a session and cost from $0.215 to $0.198, with 280 bugs fixed instead of 284. That met the rule for keeping the text. It missed the target of matching native ($0.186 or less).
+- **Native compaction with a 250K window.** Smarter Compact passed both rules. The restart sessions above fixed 4 fewer bugs (284 against 288) at 74% lower cost. In the recall test they answered 288 of 288 questions and native 89, at $0.23 a session against $1.01.
+
+Sessions per setup: 12 for recall, 8 for bug fixing, 8 for early instructions. In the bug-fixing row, native and the old trim ran earlier, and the old trim on older builds. The restart sessions ran on the build before a wording fix to the note and a test fix; the fewer-steps text and the sub-agent fix came later. Plans and rows: [recall](../bench/recall/PLAN.md), [bug fixing](../bench/longrun/PLAN-lean.md), [early instructions](../bench/mixed/PLAN.md), [fewer steps](../bench/longrun/PLAN-steps.md), [250K window](../bench/longrun/PLAN-250k.md).

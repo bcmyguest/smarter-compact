@@ -10,7 +10,8 @@ import matplotlib.pyplot as plt
 HERE = Path(__file__).parent
 OUT = HERE.parents[1] / "docs" / "media"
 SEEDS = ("s1", "s2", "s3", "s5")
-ARMS = {"plain": "Keep everything", "native": "Native, 100K limit", "old": "Smarter Compact 0.13.0", "keep50": "Smarter Compact, this version"}
+ARMS = {"plain": "Claude Code, default", "native250": "Claude Code, 250K window", "native": "Claude Code, under 100K",
+        "old": "Smarter Compact 0.13.0", "steps": "Smarter Compact, this version"}
 THEMES = {
     "": {"bg": "white", "ink": "#1b1b2a", "muted": "#5f6275", "grid": "#e3e4ec", "accent": "#4450a8", "other": "#8a8ca0"},
     "-dark": {"bg": "#0d1117", "ink": "#e6e8f0", "muted": "#9ba0b5", "grid": "#2a2f3a", "accent": "#8f9cff", "other": "#6c7086"},
@@ -29,8 +30,8 @@ def totals():
 
 def plot(data, suffix, t):
     arms = list(ARMS)[::-1]
-    colors = [t["accent"] if a in ("old", "keep50") else t["other"] for a in arms]
-    fig, (left, right) = plt.subplots(1, 2, figsize=(9.6, 4.2), facecolor=t["bg"], sharey=True)
+    colors = [t["accent"] if a in ("old", "steps") else t["other"] for a in arms]
+    fig, (left, right) = plt.subplots(1, 2, figsize=(9.6, 4.7), facecolor=t["bg"], sharey=True)
     fig.subplots_adjust(left=0.27, right=0.96, top=0.74, bottom=0.13, wspace=0.12)
     fig.text(0.03, 0.91, "Long bug-fixing sessions", fontsize=17, weight="bold", color=t["ink"])
     tickets = data["plain"][1]

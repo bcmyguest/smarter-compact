@@ -24,3 +24,8 @@ it is. The result changes the published comparison, not the default.
 **Limits set beforehand.** Every session counts, including ones that stop early. A session is rerun only if the login or the network failed.
 The `lean` sessions ran earlier the same day. A session whose prompt never reaches 217K did not compact and is reported as such. Stop if the list price
 of this arm passes $50.
+
+## Result
+
+Smart compaction wins both. Bug fixing: `lean` 284 of 298 at $0.215, `native250` 288 at $0.825. Recall: `lean` 288 of 288 at $0.228, `native250` 89 at $1.007.
+All eight bug-fixing sessions compacted once. Two of the 12 recall sessions (log-L1600, seeds 48 and 50) never compacted. The arm cost $18.68 at list price.

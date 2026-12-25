@@ -54,7 +54,7 @@ Tickets fixed is a total and the largest prompt a maximum; the rest are means of
 | 5 | 234 | 2598 | 840 | 36 / 36 / 35 |
 
 - **Re-reading fell but did not go away.** On seed 3 this branch re-read more than v0.13.0, and on every seed it re-read more than keeping the whole session in the prompt.
-- **Keeping everything fixed the most tickets**, 146 of 148. Claude Code never compacted in that arm: its prompts peaked at 327K tokens, below its default compaction point near 967K. The arm says nothing about native compaction.
+- **Keeping everything fixed the most tickets**, 146 of 148. Claude Code never compacted in that arm: its prompts peaked at 327K tokens, below its default compaction point, [near 400K for Haiku 5.5](PLAN-250k.md). The arm says nothing about native compaction.
 - **Native compaction held under 100K did as well as this branch**, against our written expectation: 142 tickets against 140, at $0.20 a session against $0.27. It re-read less on average (1,143 lines against 1,255) but more on 3 of 4 seeds. Two tickets over four runs is no measured difference.
 - **Its summaries are longer than our scratchpad:** 10,000 to 16,500 characters against a 2,500 limit. On seed 1 every summary listed ticket 2 as unresolved, and the agent fixed it; with this branch the pad said "Passing: 1-35" and the ticket stayed broken. On seeds 3 and 5 the summaries counted a guessed check as passed, and the same kind of ticket was missed.
 - **Most of the saving is one price step.** Haiku 5.5 costs [five times as much](https://platform.claude.com/docs/en/models/haiku-5-5/overview) for a request whose prompt is over 100K tokens. This branch never sent one; v0.13.0 did in 46% of its requests and the no-compaction arm in 79%. The last column reprices every request at the lower rate, as a guide to a model without that step.
@@ -62,7 +62,7 @@ Tickets fixed is a total and the largest prompt a maximum; the rest are means of
 
 ## Later runs (2026-12-25)
 
-Note size, trim depth and restarting from the notes were tested afterwards; the default stayed as it was. Plan and outcome: [PLAN-sizes.md](PLAN-sizes.md). The table above is the first build of the re-reading fix. The release candidate, `keep50` in [results.tsv](results.tsv), fixed 136 of 148 on the same seeds at $0.28 a session and 132 of 150 on seeds 6–9 at $0.22. `plot.py` draws the chart in the docs from those rows.
+Note size, trim depth and restarting from the notes were tested afterwards; the default stayed as it was. Plan and outcome: [PLAN-sizes.md](PLAN-sizes.md). The table above is the first build of the re-reading fix. The release candidate, `keep50` in [results.tsv](results.tsv), fixed 136 of 148 on the same seeds at $0.28 a session and 132 of 150 on seeds 6–9 at $0.22. Later runs: the recap restart ([PLAN-lean.md](PLAN-lean.md)), a 250K window ([PLAN-250k.md](PLAN-250k.md)) and fewer steps ([PLAN-steps.md](PLAN-steps.md)). `plot.py` draws the chart in the docs from results.tsv.
 
 **Project guides (seeds 11–14):** [PLAN-guides.md](PLAN-guides.md) asked whether a trim should keep CONTRIBUTING.md in view. It ended with no room to show a benefit; rows are in `results-guides.tsv`.
 
