@@ -703,7 +703,7 @@ function inDir(path, folder) {
   return folder === null ? null : normPath(`${folder}/${path}`);
 }
 
-/** [words, files its output is redirected to, whether its output is still shown] of a simple command, or null (ledger._argv). */
+/** [words, files its output is redirected to, whether its output and errors are still shown] of a simple command, or null (ledger._argv). */
 function argv(command) {
   let tokens;
   try { tokens = shlexTokens(command, { punctuation: PUNCT }); } catch { return null; }
@@ -714,9 +714,9 @@ function argv(command) {
     const token = tokens[k];
     if (token && isOp(token)) {
       if ((!WRITE_OPS.has(token) && token !== ">&") || k + 1 === tokens.length) return null;
-      const fd = w.length && DIGITS_RE.test(w.at(-1)) ? w.pop() : "";
+      if (w.length && DIGITS_RE.test(w.at(-1))) w.pop(); // the fd of 2> or 2>&1
       if (WRITE_OPS.has(token)) targets.push(tokens[k + 1]);
-      if (fd !== "2" && (WRITE_OPS.has(token) || tokens[k + 1] !== "1")) shown = false;
+      if (WRITE_OPS.has(token) || tokens[k + 1] !== "1") shown = false;
       k += 2;
       continue;
     }

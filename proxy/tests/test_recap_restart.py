@@ -118,7 +118,11 @@ CHAINS = [
     ("cd /w/a; cat ../b.py && head -5 c.py", ["/w/a/c.py: lines 1-5", "/w/a/../b.py: whole"]),
     ("export A=1; cd sub && cat x.py", ["sub/x.py: whole"]),
     ("cat a.py | grep x", ["a.py: part"]),
-    ("sed -n '5,9p' a.py 2>/dev/null | head -2", ["a.py: part of lines 5-9"]),
+    ("sed -n '5,9p' a.py | head -2", ["a.py: part of lines 5-9"]),
+    # Without the error text, a missing file looks like an empty one.
+    ("sed -n '5,9p' a.py 2>/dev/null | head -2", []),
+    ("cat AGENTS.md CLAUDE.md 2>/dev/null; cat b.py 2>err.log; grep -n x c.py 2>&-; ls", []),
+    ("cat a.py 2>>err.log; cat b.py 2>&1 | head", ["b.py: part"]),
     ("grep -n 'a|b' a.py b.py; grep -rn x src; grep -n x", ["b.py: searched", "a.py: searched"]),
     ("grep -n -A3 -e x a.py | head", ["a.py: searched"]),
     ("ls | cat a.py; cat b.py 2>&1", ["b.py: whole"]),

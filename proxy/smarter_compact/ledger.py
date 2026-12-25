@@ -493,7 +493,7 @@ def _in_dir(path, folder):
 
 
 def _argv(command):
-    """(words, files its output is redirected to, whether its output is still shown) of a simple command; None when it
+    """(words, files its output is redirected to, whether its output and errors are still shown) of a simple command; None when it
     has a subshell, unclosed quote or input redirection."""
     try:
         lex = shlex.shlex(command, posix=True, punctuation_chars=True)
@@ -508,10 +508,11 @@ def _argv(command):
         if token and set(token) <= set("();<>|&"):
             if token not in _WRITE_OPS and token != ">&" or k + 1 == len(tokens):
                 return None
-            fd = words.pop() if words and _DIGITS_RE.fullmatch(words[-1]) else ""
+            if words and _DIGITS_RE.fullmatch(words[-1]):  # the fd of 2> or 2>&1
+                words.pop()
             if token in _WRITE_OPS:
                 targets.append(tokens[k + 1])
-            if fd != "2" and (token in _WRITE_OPS or tokens[k + 1] != "1"):
+            if token in _WRITE_OPS or tokens[k + 1] != "1":
                 shown = False
             k += 2
             continue
