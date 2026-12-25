@@ -60,6 +60,10 @@ Tickets fixed is a total and the largest prompt a maximum; the rest are means of
 - **Most of the saving is one price step.** Haiku 5.5 costs [five times as much](https://platform.claude.com/docs/en/models/haiku-5-5/overview) for a request whose prompt is over 100K tokens. This branch never sent one; v0.13.0 did in 46% of its requests and the no-compaction arm in 79%. The last column reprices every request at the lower rate, as a guide to a model without that step.
 - **Limits:** one model, one repository, small planted bugs, one run per seed. Four seeds show direction, not a precise size. Costs are what Claude Code reported.
 
+## Later runs (2026-12-25)
+
+Note size, trim depth and restarting from the notes were tested afterwards; the default stayed as it was. Plan and outcome: [PLAN-sizes.md](PLAN-sizes.md). The table above is the first build of the re-reading fix. The release candidate, `keep50` in [results.tsv](results.tsv), fixed 136 of 148 on the same seeds at $0.28 a session and 132 of 150 on seeds 6–9 at $0.22. `plot.py` draws the chart in the docs from those rows.
+
 ## Run it
 
 ```bash
