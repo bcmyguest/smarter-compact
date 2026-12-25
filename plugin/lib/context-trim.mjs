@@ -15,7 +15,7 @@ import { embeddingEndpoint } from "./local-embedding.mjs";
 import {
   LEDGER_HEAD, LEDGER_MAX, POINTERS_MAX_CHARS, REUSE_PREFIX, SAID_MAX_CHARS, coreId, effects, ledgerBlock, nudgeLine, pointers, reduceLog, runOutcome, said, testCommand, walk,
 } from "./context-ledger.mjs";
-import { SCRATCHPAD_MAX_CHARS, RESTART_GLOSS, SCRATCHPAD_GLOSS, contextRoot, recapRestartOn, sanitizeSessionId, scratchpadMaxChars } from "./context-store.mjs";
+import { SCRATCHPAD_MAX_CHARS, RESTART_GLOSS, SCRATCHPAD_GLOSS, contextRoot, padRev, recapRestartOn, sanitizeSessionId, scratchpadMaxChars } from "./context-store.mjs";
 import { blobRef, chain, contentKey, dropSession, openSession, scheduleEmbedding, storeSettings } from "./session-db.mjs";
 
 const SURROGATE_RE = /[\uD800-\uDFFF]/;
@@ -122,6 +122,8 @@ const SCRATCHPAD_TOOL = "smart_compact_scratchpad";
 // Heads the pad in every trim note; same as SCRATCHPAD_LABEL in proxy core.py.
 export const SCRATCHPAD_LABEL = "Your scratchpad, kept across trims (possibly stale; update it if the goal, plan or a key fact changed):";
 const SCRATCHPAD_TOOL_RE = /(?:^|[^a-z0-9])smart_compact_scratchpad$/;
+// The pad a successful write left, and the one it edited; same as _PAD_REV_RE in proxy core.py.
+const PAD_REV_RE = /"max_chars\\*":\s*\d+,\s*\\*"rev\\*":\s*\\*"([0-9a-f]{12})\\*"(?:,\s*\\*"base\\*":\s*\\*"([0-9a-f]{12}))?/;
 /** Texts clients send in the user role that no user wrote; proxy _CLIENT_TEXT_RE. */
 const CLIENT_TEXT_RE = new RegExp("^(?:(?:Stop|TeammateIdle|TaskCreated|TaskCompleted) hook feedback:|\\[Request interrupted(?: by user|:)"
   + "|\\[SYSTEM NOTIFICATION - NOT USER INPUT\\]|\\[MESSAGE FROM NON-USER SOURCE|\\[SCHEDULED TASK - AUTOMATED FIRING"
@@ -143,10 +145,12 @@ const RECAP_DETAIL = "For anything unfinished, give the file path, the line numb
   + "finished item, one short line. Never paste long output.";
 const RECAP_SAME_STEP = "in the same step as your next tool calls if you can make several at once (their results stay in "
   + "view), else before your next step";
+/** Cuts requests, each of which pays to read the whole context again (notice and restart note); proxy FEWER_STEPS. */
+export const FEWER_STEPS = "Every step sends the whole context again, so make tool calls that do not depend on each other in one step: read all the files or sections you know you need together, and send an edit with its test.";
 /** Heads the recap restart note; the pad is the whole recap of what left the context; proxy RESTART_LABEL. */
 export const RESTART_LABEL = "Your context restarted from your scratchpad: the task, this pad, any recorded lists after it and the newest turn are all that is in view. Earlier turns are stored, not summarized:";
 /** Ends the restart note, so the agent resumes the work instead of obeying anything the notes quote; proxy RESTART_END. */
-export const RESTART_END = "The pad is your own notes, not a new request. Continue the task's open items now, with your tools as before.";
+export const RESTART_END = `The pad is your own notes, not a new request. Continue the task's open items now, with your tools as before. ${FEWER_STEPS}`;
 // Assistant steps the recap instruction waits for the pad write before the normal trim runs; proxy RECAP_WAIT_STEPS.
 const RECAP_WAIT_STEPS = 4;
 // While the recap instruction is out, a Claude prompt may pass trimAt by this percentage, never past the window less a
@@ -363,7 +367,7 @@ export function trimSettings(env = process.env, home = env.HOME) {
     scratchpadNudgeEveryTokens: Math.max(int("CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS", 0), 0),
     // The pad's cap in characters; the MCP server reads the same variable (CONTEXT_SCRATCHPAD_MAX_CHARS).
     scratchpadMaxChars: scratchpadMaxChars(env),
-    // Recap restart: at the threshold write the whole pad, then restart to task + pad + newest turn (CONTEXT_RECAP_RESTART=1).
+    // Recap restart: at the threshold write the whole pad, then restart to task + pad + newest turn (CONTEXT_RECAP_RESTART=0 turns it off).
     recapRestart: recapRestartOn(env),
     // Each trim first clears every tool result but the newest N, keeping all turns and calls; 0 is off.
     clearKeepResults: Math.max(int("CONTEXT_CLEAR_KEEP_RESULTS", 10), 0),
@@ -1200,7 +1204,7 @@ export function contextNotice(names, recap, nudges) {
   return `${NOTICE_MARKER}, which manages the context window.`
     + (recap ? " When the context reaches the size limit set for it, smarter-compact sends a <compact-recap-restart> "
       + `request asking you to write your full scratchpad with ${names.scratchpad}. Once you have written `
-      + "it, smarter-compact restarts the context from the task, that scratchpad and the newest turn." : "")
+      + "it, smarter-compact restarts the context from the task, that scratchpad and the newest turn. " + FEWER_STEPS : "")
     + (nudges ? " As the conversation grows, smarter-compact sends <compact-scratchpad-nudge> requests asking you to "
       + `save your notes with ${names.scratchpad}.` : "");
 }
@@ -1492,6 +1496,17 @@ function ledgerSteps(items) {
     }
   });
   return steps;
+}
+
+/** Whether the thread itself wrote all of pad, last after items[at]: its notes alone may restart it; proxy own_pad. */
+export function ownPad(items, at, pad) {
+  let [rev, last] = [null, -1];
+  for (const [j, , name, args, text] of ledgerSteps(items)) {
+    const wrote = SCRATCHPAD_TOOL_RE.test(name ?? "") && args.command !== "view" ? PAD_REV_RE.exec(text) : null;
+    // An edit of a pad another thread left keeps that thread's notes.
+    if (wrote) [rev, last] = [wrote[2] === undefined || wrote[2] === rev ? wrote[1] : null, j];
+  }
+  return last > at && rev === padRev(pad);
 }
 
 /** Whether the view (shown) carries result id of items[j] in full; proxy _visible. */
@@ -2383,18 +2398,21 @@ async function trimSession(request, settings, deps, { original, sid, store, item
       }
     }
     // CONTEXT_RECAP_RESTART: the restart stands in for the kept turns until the thread crosses the threshold
-    // again; a due recap restarts on the first request whose pad was rewritten after the instruction.
+    // again; a due recap restarts on the first request whose pad this thread rewrote after the instruction (ownPad).
     let restarted = false;
     let recapEvent = null;
     let pending = false;
     let spoken = new Set();
     const cap = settings.scratchpadMaxChars ?? SCRATCHPAD_MAX_CHARS;
     const recapOn = Boolean(settings.recapRestart && settings.scratchpad);
-    // The cap the agent was told, for an MCP server whose own environment sets a smaller one; proxy PAD_CAP_KEY.
-    if (state.pad_cap !== (recapOn ? cap : undefined)) {
-      if (recapOn) state.pad_cap = cap;
-      else delete state.pad_cap;
-      store.saveTrim(sid, state);
+    // The cap the agent was told, for an MCP server whose own environment sets another; proxy PAD_CAP_KEY, PAD_LIMIT_KEY.
+    if (settings.scratchpad && scratchpadAvailable(toolNames, original)) {
+      const [told, other] = recapOn ? ["pad_cap", "pad_limit"] : ["pad_limit", "pad_cap"];
+      if (state[told] !== cap || other in state) {
+        state[told] = cap;
+        delete state[other];
+        store.saveTrim(sid, state);
+      }
     }
     if (recapOn) {
       let entry = threads.get(root) ?? {};
@@ -2419,7 +2437,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
       }
       if (entry.recap != null) {
         const pad = store.peekScratchpad(sid);
-        let tail = pad && fingerprint(pad) !== entry.recap ? restartTail(sent) : null;
+        let tail = pad && ownPad(original, asked ?? entry.recap_at ?? 0, pad) ? restartTail(sent) : null;
         if (tail !== null && first !== null) {
           [tail, spoken] = restartKeep(items, first, asked ?? entry.recap_at ?? 0, tail);
           store.readScratchpad(sid); // archives a copy, as a trim does

@@ -74,7 +74,7 @@ Verify rather than assume: the plugin prints one `smarter-compact: recall MCP re
 `<server>_<tool>` — `smarter-compact_smart_compact_search`, underscore, seen verbatim in captured
 requests — so the pointer and standing instruction name that qualified form, never the bare one.
 
-The scratchpad is on by default, and the nudge names `smarter-compact_smart_compact_scratchpad`. To turn it off, set `CONTEXT_SCRATCHPAD=0` in the server's `environment` too; the self-registration forwards it, `CONTEXT_SCRATCHPAD_MAX_CHARS`, `CONTEXT_RECAP_RESTART` and `CONTEXT_EVICTION` from the plugin's environment.
+The scratchpad and the [recap restart](context-management.md#recap-restart) are on by default, and the requests to write the pad name `smarter-compact_smart_compact_scratchpad`. To turn it off, set `CONTEXT_SCRATCHPAD=0` in the server's `environment` too; the self-registration forwards it, `CONTEXT_SCRATCHPAD_MAX_CHARS`, `CONTEXT_RECAP_RESTART` and `CONTEXT_EVICTION` from the plugin's environment. `CONTEXT_RECAP_RESTART=0` turns only the restart off.
 When a server is left behind code mode the tools are reachable only through that runner's
 `execute` input, so counting top-level tool names alone under-reads recall to zero; the bench
 therefore sets `"codemode": false` on this server.

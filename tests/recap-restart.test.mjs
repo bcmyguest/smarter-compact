@@ -8,6 +8,8 @@ import { DatabaseSync } from "node:sqlite";
 import { pointers } from "../plugin/lib/context-ledger.mjs";
 import { forgetText } from "../plugin/lib/forget.mjs";
 import { RESTART_LABEL, recapInstruction, recallToolNames, trimContext, trimSettings } from "../plugin/lib/context-trim.mjs";
+import { callContextStoreTool } from "../plugin/lib/mcp/context-store.mjs";
+import { padExchange, withWrites, writePad as writeOwnPad } from "./pad-writes.mjs";
 import { rmHome } from "./rm-home.mjs";
 
 // CONTEXT_RECAP_RESTART on the OpenCode path; same cases as proxy/tests/test_recap_restart.py.
@@ -70,16 +72,12 @@ function run(home, messages, env = {}, tools = [{ name: "smart_compact_scratchpa
     CONTEXT_TRIM_MIN_GAIN_TOKENS: "0", CONTEXT_COMPRESS_OVER_TOKENS: "0", CONTEXT_STANDING_INSTRUCTION: "0",
     CONTEXT_PROGRESS_NOTE: "0", CONTEXT_MASK_OBSERVATIONS: "0", CONTEXT_SCRATCHPAD: "1", CONTEXT_RECAP_RESTART: "1",
     SMARTER_COMPACT_STATE_DIR: home, ...env }, home);
-  return trimContext({ sessionID: SID, messages: structuredClone(messages), tools }, settings);
+  return trimContext({ sessionID: SID, messages: structuredClone(env.CONTEXT_RECAP_RESTART === "0" ? messages : withWrites(home, SID, messages)), tools }, settings);
 }
 
 const ctx = (home) => path.join(home, "context");
-const padFile = (home) => path.join(ctx(home), "scratchpad", `${SID}.md`);
 
-function writePad(home, text) {
-  fs.mkdirSync(path.dirname(padFile(home)), { recursive: true });
-  fs.writeFileSync(padFile(home), text);
-}
+const writePad = (home, text) => writeOwnPad(home, SID, text);
 
 function events(home, kind) {
   const db = new DatabaseSync(path.join(ctx(home), "sessions", `${SID}.db`));
@@ -100,6 +98,91 @@ function toolPairs(view) {
   }
   return [calls, results];
 }
+
+const A_PAD = { command: "create", objective: "NOTES OF A" };
+const B_PAD = { command: "create", objective: "NOTES OF B" };
+const MORE = { command: "update", facts: "more" };
+// [case, who writes what before thread A crosses, what follows, whether A then restarts], one session ID for both.
+const SHARED_PAD = [
+  ["only B writes", [], [["B", B_PAD]], false],
+  ["B overwrites A", [], [["A", A_PAD], ["B", B_PAD]], false],
+  ["B adds to A's pad", [], [["A", A_PAD], ["B", MORE]], false],
+  ["A adds to B's pad", [], [["B", B_PAD], ["A", MORE]], false],
+  ["A adds to a pad B wrote earlier", [["B", B_PAD]], [["A", MORE]], false],
+  ["A's write is refused", [], [["B", B_PAD], ["A", { command: "str_replace", old_str: "no such text", new_str: "" }]], false],
+  ["A only views", [], [["B", B_PAD], ["A", { command: "view" }]], false],
+  ["A wrote before the instruction only", [["A", A_PAD]], [], false],
+  ["A alone writes", [], [["A", A_PAD]], true],
+  ["A updates an empty pad", [], [["A", { command: "update", objective: "NOTES OF A" }]], true],
+  ["A replaces B's pad", [["B", B_PAD]], [["A", A_PAD]], true],
+  ["A writes the same pad again", [["A", A_PAD]], [["A", A_PAD]], true],
+  ["A edits its own pad", [["A", A_PAD]], [["A", { command: "str_replace", old_str: "NOTES", new_str: "NEW NOTES" }]], true],
+  ["A inserts into its own pad", [], [["A", A_PAD], ["A", { command: "insert", insert_line: 0, insert_text: "x" }]], true],
+  ["A updates its own pad", [["A", A_PAD]], [["A", MORE]], true],
+];
+
+/** msgs plus the step in which the agent calls the real pad tool with args, next to another call. */
+async function write(home, msgs, args, rev = true) {
+  const env = { HOME: home, SMARTER_COMPACT_STATE_DIR: home };
+  let value = await callContextStoreTool("smart_compact_scratchpad", { session_id: SID, ...args }, { env })
+    .then(JSON.stringify, (err) => `Error: ${err.message}`);
+  if (!rev) value = value.replace(/,"rev":.*/, "}");
+  const id = `p${msgs.length}`;
+  const name = "smarter-compact_smart_compact_scratchpad";
+  return [...msgs,
+    { role: "assistant", content: [{ type: "tool-call", id: `${id}b`, name: "bash", input: { command: "ls" } }, { type: "tool-call", id, name, input: args }] },
+    { role: "tool", content: [{ type: "tool-result", id: `${id}b`, name: "bash", result: { type: "text", value: "files" } },
+      { type: "tool-result", id, name, result: { type: value.startsWith("Error") ? "error" : "text", value } }] }];
+}
+
+for (const [name, before, after, restarts] of SHARED_PAD) {
+  test(`a thread restarts only on a pad it wrote: ${name}`, withHome(async (home) => {
+    const threads = { A: history(4), B: [textMsg("user", "the sub-agent's task")] };
+    for (const [who, args] of before) threads[who] = await write(home, threads[who], args);
+    threads.A = ask(threads.A, 0);
+    assert.ok(JSON.stringify(await run(home, threads.A)).includes(INSTRUCTION_TAG));
+    for (const [who, args] of after) {
+      threads[who] = await write(home, threads[who], args);
+      if (who === "B") await run(home, threads.B, { CONTEXT_TRIM_AT_TOKENS: "100000" });
+    }
+    const view = JSON.stringify(await run(home, after.at(-1)?.[0] === "A" ? threads.A : reply(threads.A, 1)));
+    assert.equal(events(home, "recap_restart").length, Number(restarts));
+    assert.equal(view.includes(RESTART_LABEL), restarts);
+    if (restarts) {
+      assert.ok(view.split(RESTART_LABEL)[1].includes("NOTES OF A"));
+      assert.ok(!view.includes("NOTES OF B"));
+    }
+    assert.ok(view.includes("question 0"));
+  }));
+}
+
+test("a result without a revision falls back to the trim", withHome(async (home) => {
+  const msgs = ask(history(4), 0);
+  await run(home, msgs);
+  const view = JSON.stringify(await run(home, await write(home, msgs, A_PAD, false)));
+  assert.deepEqual(events(home, "recap_restart"), []);
+  assert.ok(!view.includes(RESTART_LABEL));
+  assert.ok(view.includes("files"));
+}));
+
+test("two threads that both cross restart on their own notes", withHome(async (home) => {
+  const a = ask(history(4), 0);
+  const b = [textMsg("user", "the sub-agent's task"), ...history(4).slice(1)];
+  for (const msgs of [a, b]) assert.ok(JSON.stringify(await run(home, msgs)).includes(INSTRUCTION_TAG));
+  const views = [];
+  for (const [msgs, args, other] of [[b, B_PAD, "NOTES OF A"], [a, A_PAD, "NOTES OF B"]]) {
+    const next = await write(home, msgs, args);
+    views.push([next, args.objective, other, await run(home, next)]);
+  }
+  assert.equal(events(home, "recap_restart").length, 2);
+  for (const [msgs, own, other, view] of views) {
+    assert.ok(JSON.stringify(view[0]).includes(own));
+    assert.ok(!JSON.stringify(view).includes(other));
+    // A stored note keeps its bytes, whatever the other thread wrote to the pad since.
+    const again = await run(home, [...msgs, textMsg("assistant", "on")], { CONTEXT_TRIM_AT_TOKENS: "100000" });
+    assert.deepEqual(again.slice(0, view.length), view);
+  }
+}));
 
 test("flag off trims plainly", withHome(async (home) => {
   const msgs = ask(history(4), 0);
@@ -136,7 +219,7 @@ test("the next request after the pad write restarts", withHome(async (home) => {
   const msgs = ask(history(4), 0);
   await run(home, msgs);
   writePad(home, PAD);
-  const nxt = reply(msgs, 1);
+  const nxt = [...msgs, ...padExchange(SID, PAD)];
   const view = await run(home, nxt);
   const dumped = JSON.stringify(view);
   // The task with the pad note, the user message sent with the request, the open call and its result.
@@ -157,7 +240,7 @@ test("the open tool call keeps its result", withHome(async (home) => {
   const msgs = ask(history(4), 0);
   await run(home, msgs);
   writePad(home, PAD);
-  const [calls, results] = toolPairs(await run(home, reply(msgs, 1)));
+  const [calls, results] = toolPairs(await run(home, [...msgs, ...padExchange(SID, PAD, "x1")]));
   assert.deepEqual(calls, results);
   assert.deepEqual([...calls], ["x1"]);
 }));
@@ -166,11 +249,11 @@ test("a plain user tail keeps task and tail", withHome(async (home) => {
   const msgs = ask(history(4), 0);
   await run(home, msgs);
   writePad(home, PAD);
-  const nxt = ask(msgs, 1);
+  const nxt = ask([...msgs, ...padExchange(SID, PAD)], 1);
   const view = await run(home, nxt, { CONTEXT_TRIM_AT_TOKENS: "1000" }); // the note lists the earlier questions, which passes AT
-  assert.equal(view.length, 3);
+  assert.equal(view.length, 5);
   assert.deepEqual(view[0].content.slice(1), msgs[0].content);
-  assert.deepEqual(view.slice(1), nxt.slice(-2));
+  assert.deepEqual(view.slice(1), nxt.slice(-4));
   assert.ok(JSON.stringify(view).includes("fix the flaky test"));
 }));
 

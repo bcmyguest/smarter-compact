@@ -14,11 +14,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from pad_writes import PadWrites, pad_exchange, pad_result  # noqa: E402
 from test_context_proxy import SID, Base, anth_history, anth_request  # noqa: E402
 
 from smarter_compact.adapters import adapter_for  # noqa: E402
 from smarter_compact.core import (  # noqa: E402
-    NOTICE_MARKER, RESTART_LABEL, recall_tool_names, recap_instruction, restart_said, scratchpad_nudge,
+    NOTICE_MARKER, RESTART_END, RESTART_LABEL, recall_tool_names, recap_instruction, restart_said, scratchpad_nudge,
 )
 from smarter_compact.ledger import POINTERS_MAX_CHARS, SAID_HEAD, SAID_MAX_CHARS, pointers, said  # noqa: E402
 from smarter_compact.settings import Settings  # noqa: E402
@@ -60,6 +61,32 @@ FORGET_JS = """
 const m = await import(process.argv[1]);
 m.forgetText(process.argv[2], process.argv[3]);
 """
+TOOL_JS = """
+const m = await import(process.argv[1]);
+const env = { HOME: process.argv[2], SMARTER_COMPACT_STATE_DIR: process.argv[2] };
+const args = { session_id: "sess-1", ...JSON.parse(process.argv[3]) };
+console.log(await m.callContextStoreTool("smart_compact_scratchpad", args, { env }).then(JSON.stringify, (err) => `Error: ${err.message}`));
+"""
+A_PAD, B_PAD = {"command": "create", "objective": "NOTES OF A"}, {"command": "create", "objective": "NOTES OF B"}
+MORE = {"command": "update", "facts": "more"}
+# (who writes what before thread A crosses, what follows, whether A then restarts), one session ID for both threads.
+SHARED_PAD = {
+    "only B writes": ([], [("B", B_PAD)], False),
+    "B overwrites A": ([], [("A", A_PAD), ("B", B_PAD)], False),
+    "B adds to A's pad": ([], [("A", A_PAD), ("B", MORE)], False),
+    "A adds to B's pad": ([], [("B", B_PAD), ("A", MORE)], False),
+    "A adds to a pad B wrote earlier": ([("B", B_PAD)], [("A", MORE)], False),
+    "A's write is refused": ([], [("B", B_PAD), ("A", {"command": "str_replace", "old_str": "no such text", "new_str": ""})], False),
+    "A only views": ([], [("B", B_PAD), ("A", {"command": "view"})], False),
+    "A wrote before the instruction only": ([("A", A_PAD)], [], False),
+    "A alone writes": ([], [("A", A_PAD)], True),
+    "A updates an empty pad": ([], [("A", {"command": "update", "objective": "NOTES OF A"})], True),
+    "A replaces B's pad": ([("B", B_PAD)], [("A", A_PAD)], True),
+    "A writes the same pad again": ([("A", A_PAD)], [("A", A_PAD)], True),
+    "A edits its own pad": ([("A", A_PAD)], [("A", {"command": "str_replace", "old_str": "NOTES", "new_str": "NEW NOTES"})], True),
+    "A inserts into its own pad": ([], [("A", A_PAD), ("A", {"command": "insert", "insert_line": 0, "insert_text": "x"})], True),
+    "A updates its own pad": ([("A", A_PAD)], [("A", MORE)], True),
+}
 LIB = Path(__file__).resolve().parents[2] / "plugin" / "lib"
 RULE = "never edit config.py"
 # Claude Code 2.1.353's wrapper around a message the user sends while the agent works.
@@ -317,17 +344,15 @@ def bash(command, out="", *error):
 OLDER = [("Read", {"file_path": "/w/a.py"}, NUMBERED), bash("npm test", "5 passed in 1s")]
 
 
-class RecapRestartTests(Base):
+class RecapRestartTests(PadWrites, Base):
     def on(self, msgs, at=AT, **kw):
         request = anth_request(copy.deepcopy(msgs))
         request["tools"] = [{"name": "Bash"}, {"name": "smart_compact_scratchpad"}]
         base = dict(recap_restart=True, scratchpad=True, trim_at_tokens=at, trim_to_tokens=200)
         base.update(kw)
+        if base["recap_restart"]:
+            request["messages"] = self.with_writes(request["messages"])
         return self.run_req(request, **base)
-
-    def pad(self, text):
-        (self.ctx / "scratchpad").mkdir(parents=True, exist_ok=True)
-        (self.ctx / "scratchpad" / f"{SID}.md").write_text(text)
 
     def events(self, kind):
         conn = sqlite3.connect(self.ctx / "sessions" / f"{SID}.db")
@@ -339,6 +364,69 @@ class RecapRestartTests(Base):
 
     def thread(self):
         return next(iter(json.loads((self.ctx / "sessions" / f"{SID}.trim.json").read_text())["threads"].values()))
+
+    def write(self, msgs, args, rev=True):
+        """msgs plus the step in which the agent calls the real pad tool with args, next to another call."""
+        out = subprocess.run(["node", "--input-type=module", "-e", TOOL_JS, (LIB / "mcp" / "context-store.mjs").as_uri(),
+                              str(self.ctx.parent), json.dumps(args)], check=True, capture_output=True, text=True).stdout.strip()
+        if not rev:
+            out = re.sub(r',"rev":.*', "}", out)
+        cid = f"p{len(msgs)}"
+        return [*msgs, {"role": "assistant", "content": [
+            {"type": "tool_use", "id": f"{cid}b", "name": "Bash", "input": {"command": "ls"}},
+            {"type": "tool_use", "id": cid, "name": "mcp__smarter-compact__smart_compact_scratchpad", "input": args}]},
+            {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": f"{cid}b", "content": "files"},
+                {"type": "tool_result", "tool_use_id": cid, "content": [{"type": "text", "text": out}], "is_error": out.startswith("Error")}]}]
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_a_thread_restarts_only_on_a_pad_it_wrote(self):
+        for k, (case, (before, after, restarts)) in enumerate(SHARED_PAD.items()):
+            with self.subTest(case):
+                self.ctx = Path(self.tmp.name) / str(k) / "context"
+                threads = {"A": anth_history(4), "B": [{"role": "user", "content": "the sub-agent's task"}]}
+                for who, args in before:
+                    threads[who] = self.write(threads[who], args)
+                threads["A"] = ask(threads["A"], 0)
+                self.assertIn(INSTRUCTION_TAG, json.dumps(self.on(threads["A"])))
+                for who, args in after:
+                    threads[who] = self.write(threads[who], args)
+                    if who == "B":
+                        self.on(threads["B"], at=100000)
+                view = json.dumps(self.on(threads["A"] if after and after[-1][0] == "A" else reply(threads["A"], 1)))
+                self.assertEqual(len(self.events("recap_restart")), int(restarts))
+                self.assertEqual(RESTART_LABEL in view, restarts)
+                self.assertEqual("NOTES OF A" in view.split(RESTART_LABEL)[-1] and restarts, restarts)
+                if restarts:
+                    self.assertNotIn("NOTES OF B", view)
+                self.assertIn("question 0", view)
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_a_result_without_a_revision_falls_back_to_the_trim(self):
+        msgs = ask(anth_history(4), 0)
+        self.on(msgs)
+        view = json.dumps(self.on(self.write(msgs, A_PAD, rev=False)))
+        self.assertEqual(self.events("recap_restart"), [])
+        self.assertNotIn(RESTART_LABEL, view)
+        self.assertIn("files", view)
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_two_threads_that_both_cross_restart_on_their_own_notes(self):
+        a = ask(anth_history(4), 0)
+        b = [{"role": "user", "content": "the sub-agent's task"}, *anth_history(4)[1:]]
+        for msgs in (a, b):
+            self.assertIn(INSTRUCTION_TAG, json.dumps(self.on(msgs)))
+        views = []
+        for msgs, args in ((b, B_PAD), (a, A_PAD)):
+            views.append((self.write(msgs, args), args["objective"]))
+            views[-1] += (self.on(views[-1][0])["messages"],)
+        self.assertEqual(len(self.events("recap_restart")), 2)
+        for (msgs, own, view), other in zip(views, ("NOTES OF A", "NOTES OF B")):
+            self.assertIn(own, json.dumps(view[0]))
+            self.assertNotIn(other, json.dumps(view))
+            # A stored note keeps its bytes, whatever the other thread wrote to the pad since.
+            again = self.on([*msgs, {"role": "assistant", "content": "on"}], at=100000)["messages"]
+            self.assertEqual(again[:len(view)], view)
 
     def test_flag_off_trims_plainly(self):
         steps = [ask(anth_history(4), 0)]
@@ -382,7 +470,7 @@ class RecapRestartTests(Base):
         msgs = ask(anth_history(4), 0)
         self.on(msgs)
         self.pad(PAD)
-        nxt = reply(msgs, 1)
+        nxt = [*msgs, *pad_exchange(PAD)]
         view = self.on(nxt)["messages"]
         dumped = json.dumps(view)
         # The task with the pad note, the user message sent with the request, the open call and its result.
@@ -404,7 +492,7 @@ class RecapRestartTests(Base):
         msgs = ask(anth_history(4), 0)
         self.on(msgs)
         self.pad(PAD)
-        view = self.on(reply(msgs, 1))["messages"]
+        view = self.on([*msgs, *pad_exchange(PAD, "x1")])["messages"]
         calls, results = tool_pairs(view)
         self.assertEqual(calls, results)
         self.assertEqual(calls, {"x1"})
@@ -413,13 +501,13 @@ class RecapRestartTests(Base):
         msgs = ask(anth_history(4), 0)
         self.on(msgs)
         self.pad(PAD)
-        nxt = ask(msgs, 1)
+        nxt = ask([*msgs, *pad_exchange(PAD)], 1)
         view = self.on(nxt, at=1000)["messages"]  # the note lists the earlier questions, which passes AT
-        self.assertEqual(len(view), 3)
+        self.assertEqual(len(view), 5)
         self.assertEqual(view[0]["content"][1:], msgs[0]["content"])
-        self.assertEqual(view[1:], nxt[-2:])
+        self.assertEqual(view[1:], nxt[-4:])
         self.assertIn("fix the flaky test", json.dumps(view))
-        self.assertEqual(tool_pairs(view), (set(), set()))
+        self.assertEqual(tool_pairs(view), ({"pad"}, {"pad"}))
 
     def test_no_pad_write_falls_back_to_the_trim(self):
         msgs = ask(anth_history(4), 0)
@@ -516,6 +604,7 @@ class RecapRestartTests(Base):
                            "tools": tools.get(shape, [{"type": "function", "name": "smart_compact_scratchpad"}])}
                 if key == "input":
                     del request["messages"]
+                request[key] = self.with_writes(request[key], shape)
                 return self.run_req(request, shape, recap_restart=True, scratchpad=True, trim_at_tokens=3000, trim_to_tokens=200)
 
             msgs = [say("THE TASK"), answer("ok"), say(RULE), answer("noted"), say("Stop hook feedback: lint"), answer("a" * 14000)]
@@ -658,6 +747,7 @@ class RecapRestartTests(Base):
                 request = {**anth_request([]), key: copy.deepcopy(msgs), "tools": [tool]}
                 if key == "input":
                     del request["messages"]
+                request[key] = self.with_writes(request[key], shape)
                 return self.run_req(request, shape, recap_restart=True, scratchpad=True, trim_at_tokens=3000, trim_to_tokens=200)
 
             msgs = [user("THE TASK"), answer("ok"), user(f"the password is {secret} ok"), answer("noted"), *calls, answer("a" * 14000)]
@@ -675,7 +765,8 @@ class RecapRestartTests(Base):
                 self.assertIn("the password is [forgotten] ok", sent, shape)
                 self.assertIn("- `npm test '[forgotten]'`: printed ", sent, shape)
                 self.assertNotIn("9 ok", sent, shape)
-                self.assertNotIn("pw ", sent, shape)
+                # After the note come the client's own turns, the pad write with the string among them.
+                self.assertNotIn("pw ", sent.split(json.dumps(RESTART_END, ensure_ascii=False)[1:-1])[0], shape)
                 msgs = [*msgs, answer("c" * 14000)]
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
@@ -721,9 +812,9 @@ class RecapRestartTests(Base):
         msgs = ask(anth_history(4), 0)
         self.on(msgs)
         both = [*msgs, {"role": "assistant", "content": [
-            {"type": "tool_use", "id": "p1", "name": "smart_compact_scratchpad", "input": {"command": "update"}},
+            {"type": "tool_use", "id": "p1", "name": "smart_compact_scratchpad", "input": {"command": "create"}},
             {"type": "tool_use", "id": "p2", "name": "Bash", "input": {"command": "cat a.py"}}]},
-            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "p1", "content": "ok"},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "p1", "content": pad_result(PAD)},
                                          {"type": "tool_result", "tool_use_id": "p2", "content": "the file"}]}]
         self.pad(PAD)
         view = self.on(both)["messages"]
@@ -823,7 +914,8 @@ class RecapRestartTests(Base):
         self.assertLess(time.monotonic() - start, 2)
 
     def test_the_pad_cap_is_larger_with_the_restart_on(self):
-        for env, want in (({}, 2500), ({"CONTEXT_RECAP_RESTART": "1"}, 6000), ({"CONTEXT_RECAP_RESTART": ""}, 2500),
+        for env, want in (({}, 6000), ({"CONTEXT_RECAP_RESTART": "1"}, 6000), ({"CONTEXT_RECAP_RESTART": ""}, 6000),
+                          ({"CONTEXT_RECAP_RESTART": "0"}, 2500), ({"CONTEXT_EVICTION": "1"}, 2500),
                           ({"CONTEXT_RECAP_RESTART": "1", "CONTEXT_SCRATCHPAD_MAX_CHARS": "2500"}, 2500),
                           ({"CONTEXT_RECAP_RESTART": "1", "CONTEXT_SCRATCHPAD_MAX_CHARS": "12k"}, 6000),
                           ({"CONTEXT_RECAP_RESTART": "1", "CONTEXT_EVICTION": "1"}, 2500)):

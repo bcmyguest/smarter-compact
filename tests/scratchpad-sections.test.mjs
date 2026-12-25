@@ -12,7 +12,7 @@ import { rmHome } from "./rm-home.mjs";
 // The six-section scratchpad on the MCP tool: update, create, migration; free-text cases stay in tests/scratchpad.test.mjs.
 
 const SID = "sess-1";
-const padEnv = (home) => ({ HOME: home, SMARTER_COMPACT_STATE_DIR: home, CONTEXT_SCRATCHPAD: "1" });
+const padEnv = (home) => ({ HOME: home, SMARTER_COMPACT_STATE_DIR: home, CONTEXT_SCRATCHPAD: "1", CONTEXT_RECAP_RESTART: "0" });
 const call = (home, args) => callContextStoreTool("smart_compact_scratchpad", { session_id: SID, ...args }, { env: padEnv(home) });
 const padFile = (home) => path.join(home, "context", "scratchpad", `${SID}.md`);
 const readPad = (home) => fs.readFileSync(padFile(home), "utf8");
@@ -123,7 +123,7 @@ test("a pad with an unproven heading loses no text", withHome(async (home) => {
 }));
 
 test("a pad full in every section is accepted and shown whole", withHome(async (home) => {
-  const tool = contextStoreTools({}).find((t) => t.name === "smart_compact_scratchpad");
+  const tool = contextStoreTools(padEnv(home)).find((t) => t.name === "smart_compact_scratchpad");
   const keys = ["objective", "facts", "changes", "verification", "dead_ends", "remaining_plan"];
   const full = Object.fromEntries(keys.map((key) =>
     [key, "x".repeat(Number(/at most (\d+) characters$/.exec(tool.inputSchema.properties[key].description)[1]))]));
@@ -199,7 +199,7 @@ test("other tags stay in the field untouched", withHome(async (home) => {
   ]) {
     const result = await call(home, { command: "create", objective: "o", facts });
     assert.equal(readPad(home), padOf({ objective: "o", facts }));
-    assert.deepEqual(Object.keys(result), ["session_id", "command", "chars", "max_chars"]);
+    assert.deepEqual(Object.keys(result), ["session_id", "command", "chars", "max_chars", "rev"]);
   }
   const text = "f</facts>\n<changes>c</changes>";
   await call(home, { command: "create", file_text: text });

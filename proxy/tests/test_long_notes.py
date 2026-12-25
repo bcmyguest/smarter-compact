@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from pad_writes import PadWrites, pad_exchange  # noqa: E402
 from test_context_proxy import SID, Base, headers  # noqa: E402
 
 from smarter_compact.core import (  # noqa: E402
@@ -46,6 +47,7 @@ console.log(JSON.stringify([[true, false], [false, true], [true, true], [false, 
 """
 HOOK = "[Bash s1] Project reminder: keep the changelog current."
 RECAP_ON = {"CONTEXT_RECAP_RESTART": "1"}
+RECAP_OFF = {"CONTEXT_RECAP_RESTART": "0"}
 EVERY_ON = {"CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS": "20000"}
 PAD_TOOL = "mcp__smarter-compact__smart_compact_scratchpad"
 
@@ -60,16 +62,16 @@ def step(k, size=RESULT_CHARS):
 
 def pad_step(pad):
     """The exchange in which the agent writes its pad."""
-    return [{"role": "assistant", "content": [{"type": "tool_use", "id": "pad", "name": "smart_compact_scratchpad",
-                                               "input": {"command": "create", "file_text": pad}}]},
-            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "pad", "content": "{\"chars\": 1}"}]}]
+    return pad_exchange(pad)
 
 
-class LongNotesTests(Base):
+class LongNotesTests(PadWrites, Base):
     def send(self, msgs, model=HAIKU, **env):
         """The messages sent for msgs, under settings read from the environment a benchmark arm sets."""
         env = {"SMARTER_COMPACT_STATE_DIR": self.tmp.name, "CONTEXT_TRIM_AT_TOKENS": "95000",
-               "CONTEXT_SCRATCHPAD_MAX_CHARS": "12000", "CONTEXT_COMPRESS_OVER_TOKENS": "0", **env}
+               "CONTEXT_SCRATCHPAD_MAX_CHARS": "12000", "CONTEXT_COMPRESS_OVER_TOKENS": "0", **RECAP_OFF, **env}
+        if env["CONTEXT_RECAP_RESTART"] != "0":
+            msgs = self.with_writes(msgs)
         data = {"model": model, "system": [{"type": "text", "text": "S" * 40000}], "messages": copy.deepcopy(msgs),
                 "tools": [{"name": "Bash"}, {"name": "smart_compact_scratchpad"}], **headers(SID)}
         return process_request(data, "anthropic_messages", Settings.from_env(env))["messages"]
@@ -86,10 +88,6 @@ class LongNotesTests(Base):
             if until(views[-1]):
                 return msgs, views
         self.fail("never reached")
-
-    def pad(self, text):
-        (self.ctx / "scratchpad").mkdir(parents=True, exist_ok=True)
-        (self.ctx / "scratchpad" / f"{SID}.md").write_text(text)
 
     def events(self, kind):
         conn = sqlite3.connect(self.ctx / "sessions" / f"{SID}.db")
@@ -310,7 +308,7 @@ class LongNotesTests(Base):
 
     def test_invalid_caps_fall_back(self):
         for raw in BAD_CAPS:
-            env = {"CONTEXT_SCRATCHPAD_MAX_CHARS": raw}
+            env = {"CONTEXT_SCRATCHPAD_MAX_CHARS": raw, **RECAP_OFF}
             self.assertEqual(Settings.from_env(env).scratchpad_max_chars, SCRATCHPAD_MAX_CHARS, raw)
         self.assertEqual(Settings.from_env({"CONTEXT_SCRATCHPAD_MAX_CHARS": " 12000 "}).scratchpad_max_chars, 12000)
 
@@ -362,20 +360,58 @@ class NoticeTests(Base):
         """A tool exchange followed by the client's system message carrying a project hook's output."""
         return [*step(k), {"role": "system", "content": [{"type": "text", "text": HOOK}]}]
 
-    def test_the_notice_is_absent_by_default_and_without_the_tool(self):
-        plain = self.request([TASK])
+    def test_the_notice_is_absent_with_the_restart_off_and_without_the_tool(self):
+        plain = self.request([TASK], **RECAP_OFF)
         self.assertEqual(len(plain["system"]), 2)
         self.assertIn(STANDING_MARKER, plain["system"][1]["text"])
-        for env, tools in (({}, ("smart_compact_scratchpad",)), (RECAP_ON, ("Bash",)),
+        for env, tools in ((RECAP_OFF, ("smart_compact_scratchpad",)), ({}, ("Bash",)), (RECAP_ON, ("Bash",)),
                            ({**RECAP_ON, "CONTEXT_SCRATCHPAD": "0"}, ("smart_compact_scratchpad",)),
                            ({**RECAP_ON, **EVERY_ON, "CONTEXT_EVICTION": "1"}, ("smart_compact_scratchpad",))):
             self.assertEqual(self.notices(self.request([TASK], tools=tools, **env)), [], env)
 
     def test_the_notice_covers_only_the_requests_that_are_on(self):
-        for env, tags in ((RECAP_ON, (True, False)), (EVERY_ON, (False, True)), ({**RECAP_ON, **EVERY_ON}, (True, True))):
+        for env, tags in ((RECAP_ON, (True, False)), ({}, (True, False)), ({**RECAP_OFF, **EVERY_ON}, (False, True)), ({**RECAP_ON, **EVERY_ON}, (True, True))):
             [text] = self.notices(self.request([TASK], CONTEXT_STANDING_INSTRUCTION="0", **env))
             self.assertEqual((RECAP_TAG in text, NUDGE_TAG in text), tags)
             self.assertIn("smart_compact_scratchpad", text)
+
+    def test_with_the_variable_unset_only_requests_that_reach_the_pad_restart(self):
+        def sent(env, tools, name):
+            state = Path(self.tmp.name) / name
+            msgs, out = [TASK], []
+            for k in range(60):
+                msgs = [*msgs, *step(k)]
+                out.append(self.request(msgs, tools=tools, SMARTER_COMPACT_STATE_DIR=str(state), CONTEXT_SCRATCHPAD_MAX_CHARS="", **env))
+                self.assertIn("THE TASK", json.dumps(out[-1]["messages"][0]))
+                self.assertIn(f"file {k} ", json.dumps(out[-1]["messages"][-1]))
+            self.assertNotIn(f"file 0 {'a' * RESULT_CHARS}", json.dumps(out[-1]["messages"]))  # it trimmed
+            return out
+
+        pad = ("Bash", "smart_compact_scratchpad")
+        cases = (({}, ("Bash",)), ({}, ()), ({}, ("Bash", "ToolSearch")), ({"CONTEXT_SCRATCHPAD": "0"}, pad), ({"CONTEXT_EVICTION": "1"}, pad))
+        for k, (env, tools) in enumerate(cases):
+            if "CONTEXT_EVICTION" in env:  # eviction replaces the trim as well
+                got, want = ([self.request([TASK, *(m for n in range(60) for m in step(n))], tools=tools, CONTEXT_SCRATCHPAD_MAX_CHARS="",
+                                           SMARTER_COMPACT_STATE_DIR=str(Path(self.tmp.name) / f"{k}{on}"), **env, **on)] for on in ({}, RECAP_OFF))
+            else:
+                got, want = sent(env, tools, f"{k}a"), sent({**env, **RECAP_OFF}, tools, f"{k}b")
+            self.assertEqual(json.dumps(got), json.dumps(want), (env, tools))
+            self.assertNotIn(RECAP_TAG, json.dumps(got))
+        for name, env in (("on", {}), ("empty", {"CONTEXT_RECAP_RESTART": ""})):
+            self.assertIn(RECAP_TAG, json.dumps([d["messages"] for d in sent(env, pad, name)]))
+
+    def test_a_helper_request_leaves_the_sessions_pad_cap_alone(self):
+        path = self.ctx / "sessions" / f"{SID}.trim.json"
+        cap = {"CONTEXT_SCRATCHPAD_MAX_CHARS": ""}
+        self.request([TASK], tools=("Bash",), **cap)
+        self.assertFalse(path.exists() and "pad_cap" in json.loads(path.read_text()))
+        for env, want in (({}, (6000, None)), (RECAP_OFF, (None, 2500)), ({"CONTEXT_EVICTION": "1"}, (None, 2500)), ({}, (6000, None))):
+            self.request([TASK], **cap, **env)
+            before = path.read_text()
+            self.request([{"role": "user", "content": "name this session"}], tools=(), **cap, **env)
+            state = json.loads(path.read_text())
+            self.assertEqual((state.get("pad_cap"), state.get("pad_limit")), want, env)
+            self.assertEqual(path.read_text(), before)
 
     def test_the_system_prompt_stays_byte_identical_through_a_restart(self):
         msgs, sent = [TASK, {"role": "system", "content": [{"type": "text", "text": HOOK}]}], []

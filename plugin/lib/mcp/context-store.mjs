@@ -6,6 +6,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -17,7 +18,7 @@ import { FORGET_MIN_CHARS, FORGOTTEN, forgetText } from "../forget.mjs";
 import { contextStoreEnvFromConfig } from "../context-config.mjs";
 import {
   SCRATCHPAD_MAX_CHARS, contextRoot as hookContextRoot, RESTART_GLOSS, SCRATCHPAD_GLOSS, askedPadChars, restartPadOn,
-  sanitizeSessionId as hookSanitizeSessionId, scratchpadMaxChars,
+  sanitizeSessionId as hookSanitizeSessionId, scratchpadMaxChars, padRev,
 } from "../context-store.mjs";
 import {
   DB_SUFFIX, EVENT_WINDOW_HOURS, SCHEMA_VERSION, fetchEmbeddings, maybeSweepContextStore, nearest, proxyCodeVersion,
@@ -901,7 +902,8 @@ function sectionUpdates(args, command, caps) {
 function scratchpad(args, env) {
   const sid = sanitizeSessionId(args.session_id);
   const asked = askedPadChars(contextRoot(env), sid);
-  const max = Math.max(scratchpadMaxChars(env), asked);
+  // Without the restart a trim cuts the pad to its own cap, so this server takes no more than that.
+  const max = Math.min(Math.max(scratchpadMaxChars(env), asked), askedPadChars(contextRoot(env), sid, "pad_limit") || Infinity);
   // A recorded cap means that the session restarts, though this server may not see the setting.
   const caps = sectionCaps(max, restartPadOn(env) || asked > 0);
   const command = String(args.command ?? "");
@@ -919,6 +921,7 @@ function scratchpad(args, env) {
     return args[key];
   };
   let next;
+  let whole = command === "create" || !text.trim(); // nothing of the earlier pad remains
   if (command === "view") {
     const lines = text ? text.split("\n").map((line, i) => `${String(i + 1).padStart(6)}\t${line}`).join("\n") : "";
     return { session_id: sid, chars: text.length, max_chars: max, text: lines };
@@ -932,6 +935,7 @@ function scratchpad(args, env) {
     const given = sectionUpdates(fields, command, caps);
     if (!Object.keys(given).length) throw new Error(`update needs at least one of ${SCRATCHPAD_SECTIONS.join(", ")}`);
     next = renderPad({ ...parsePad(text), ...given });
+    whole ||= next === renderPad(given);
   } else if (command === "str_replace") {
     const old = string("old_str");
     const count = old ? text.split(old).length - 1 : 0;
@@ -954,7 +958,8 @@ function scratchpad(args, env) {
   fs.renameSync(temporary, file);
   recordToolCall(contextRoot(env), { tool: SCRATCHPAD_MCP_TOOL.name, command, chars: next.length });
   const note = `One field held several sections; saved ${separated.join(", ")} separately. Pass each section as its own field.`;
-  return { session_id: sid, command, chars: next.length, max_chars: max, ...(separated.length && ["create", "update"].includes(command) ? { note } : {}) };
+  // rev names the written pad and base the one it was edited from: a restart needs a pad its own thread wrote (core.py own_pad).
+  return { session_id: sid, command, chars: next.length, max_chars: max, rev: padRev(next), ...(whole ? {} : { base: padRev(text) }), ...(separated.length && ["create", "update"].includes(command) ? { note } : {}) };
 }
 
 /** The one line smart_compact_get prepends when the file a stored read came from is no longer what it was. */

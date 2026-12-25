@@ -1,4 +1,5 @@
 /** Hook side of the context store contract (docs/context-store.md). */
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -43,10 +44,10 @@ export const RESTART_GLOSS = {
     + "already know about it (the symptom, the suspected place)",
 };
 
-const flagOn = (value) => !["0", "false", "no", "off"].includes(String(value || "0").trim().toLowerCase());
+const flagOn = (value, fallback = "0") => !["0", "false", "no", "off"].includes(String(value || fallback).trim().toLowerCase());
 
-/** True when CONTEXT_RECAP_RESTART is on (default off), with the proxy's flag spelling. */
-export const recapRestartOn = (env = process.env) => flagOn(env.CONTEXT_RECAP_RESTART);
+/** True when CONTEXT_RECAP_RESTART is on (default on), with the proxy's flag spelling. */
+export const recapRestartOn = (env = process.env) => flagOn(env.CONTEXT_RECAP_RESTART, "1");
 
 /** Whether the pad's rules are the restart's: CONTEXT_RECAP_RESTART on and CONTEXT_EVICTION, which replaces it in the proxy, off. */
 export const restartPadOn = (env = process.env) => recapRestartOn(env) && !flagOn(env.CONTEXT_EVICTION);
@@ -60,10 +61,13 @@ export function scratchpadMaxChars(env = process.env) {
   return restartPadOn(env) ? RESTART_SCRATCHPAD_MAX_CHARS : SCRATCHPAD_MAX_CHARS;
 }
 
-/** The cap a restarting proxy or plugin told this session's agent (trim state pad_cap), 0 when none. */
-export function askedPadChars(root, sid) {
+/** Names a pad's text in the tool result that wrote it; proxy pad_rev. */
+export const padRev = (text) => crypto.createHash("sha256").update(text).digest("hex").slice(0, 12);
+
+/** The cap a restarting proxy or plugin told this session's agent (trim state pad_cap; pad_limit: one that only trims), 0 when none. */
+export function askedPadChars(root, sid, key = "pad_cap") {
   try {
-    const asked = JSON.parse(fs.readFileSync(path.join(root, "sessions", `${sid}.trim.json`), "utf8")).pad_cap;
+    const asked = JSON.parse(fs.readFileSync(path.join(root, "sessions", `${sid}.trim.json`), "utf8"))[key];
     return Number.isInteger(asked) ? asked : 0;
   } catch { return 0; }
 }

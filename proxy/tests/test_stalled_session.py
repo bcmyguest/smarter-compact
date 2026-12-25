@@ -13,6 +13,7 @@ import unittest
 from contextlib import closing
 from unittest import mock
 
+from pad_writes import pad_exchange  # noqa: E402
 from test_context_proxy import BIG, SID, Base, headers
 from test_live_shape import _hook_module
 from test_note_placement import REPO
@@ -256,9 +257,12 @@ class StallTests(Base):
 
     def test_the_count_survives_a_recap_restart(self):
         s = Session(self, stall_trims=1, recap_restart=True, scratchpad=True, tools=[{"name": "smart_compact_scratchpad"}])
+        pad = "## Objective\nfix the build\n"
+        s.items += pad_exchange(pad, "pad0")  # the same write again is no progress
         s.stalled(0)
         (self.ctx / "scratchpad").mkdir(parents=True, exist_ok=True)
-        (self.ctx / "scratchpad" / f"{SID}.md").write_text("## Objective\nfix the build\n")
+        (self.ctx / "scratchpad" / f"{SID}.md").write_text(pad)
+        s.items += pad_exchange(pad)
         self.assertIn("Your context restarted", s.read(("a",)).send())
         self.assertIn(f"{WARNING} 1 trims", s.read().read().read().read().send())
 

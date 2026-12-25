@@ -12,6 +12,7 @@ import {
   SCRATCHPAD_MCP_TOOL, SCRATCHPAD_SECTIONS, callContextStoreTool, contextStoreTools,
 } from "../plugin/lib/mcp/context-store.mjs";
 import { RESTART_GLOSS } from "../plugin/lib/context-store.mjs";
+import { padExchange, withWrites, writePad as writeOwnPad } from "./pad-writes.mjs";
 import { rmHome } from "./rm-home.mjs";
 
 // Same cases as proxy/tests/test_long_notes.py on the OpenCode path, and the pad cap in the MCP server and the hook.
@@ -24,6 +25,7 @@ const RESULT_CHARS = 5000;
 const LONG_PAD = `## Objective\nfix every bug\n\n## Remaining plan\n${Array.from({ length: 300 }, (_, k) => `- bug ${k}: cause not found`).join("\n")}`;
 const TASK = { role: "user", content: [{ type: "text", text: "THE TASK" }] };
 const RECAP = { CONTEXT_RECAP_RESTART: "1" };
+const NO_RECAP = { CONTEXT_RECAP_RESTART: "0" };
 const EVERY = { CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS: "20000" };
 
 const step = (k, size = RESULT_CHARS) => [
@@ -42,8 +44,8 @@ function withHome(fn) {
 
 function send(home, messages, env, model = HAIKU) {
   const settings = trimSettings({ CONTEXT_TRIM_AT_TOKENS: "95000", CONTEXT_SCRATCHPAD_MAX_CHARS: "12000",
-    CONTEXT_COMPRESS_OVER_TOKENS: "0", SMARTER_COMPACT_STATE_DIR: home, ...env }, home);
-  return trimContext({ sessionID: SID, model, system: "S".repeat(40000), messages: structuredClone(messages),
+    CONTEXT_RECAP_RESTART: "0", CONTEXT_COMPRESS_OVER_TOKENS: "0", SMARTER_COMPACT_STATE_DIR: home, ...env }, home);
+  return trimContext({ sessionID: SID, model, system: "S".repeat(40000), messages: structuredClone((env?.CONTEXT_RECAP_RESTART ?? "0") === "0" ? messages : withWrites(home, SID, messages)),
     tools: [{ name: "smart_compact_scratchpad" }] }, settings);
 }
 
@@ -57,11 +59,7 @@ async function grow(home, msgs, env, until, start = 0) {
   throw new Error("never reached");
 }
 
-function writePad(home, text) {
-  const file = path.join(home, "context", "scratchpad", `${SID}.md`);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, text);
-}
+const writePad = (home, text) => writeOwnPad(home, SID, text);
 
 function events(home, kind) {
   const db = new DatabaseSync(path.join(home, "context", "sessions", `${SID}.db`));
@@ -115,7 +113,7 @@ const DONE = say("assistant", "done");
 /** The view of the restart after the agent writes its pad, checked for a sticky next request. */
 async function restartAfter(home, msgs) {
   writePad(home, LONG_PAD);
-  msgs = [...msgs, ...step(800, 50)];
+  msgs = [...msgs, ...padExchange(SID, LONG_PAD)];
   const view = await send(home, msgs, RECAP);
   assert.equal(events(home, "recap_restart").length, 1);
   assert.deepEqual((await send(home, [...msgs, ...step(900)], RECAP)).slice(0, view.length), view);
@@ -128,7 +126,7 @@ test("a restart keeps a user message sent with the pad request", withHome(async 
   msgs = [...msgs, DONE, FIX_Y];
   assert.ok(asked((await send(home, msgs, RECAP)).slice(-1)));
   const view = await restartAfter(home, msgs);
-  assert.deepEqual(view.slice(1), [FIX_Y, ...step(800, 50)]);
+  assert.deepEqual(view.slice(1), [FIX_Y, ...padExchange(SID, LONG_PAD)]);
 }));
 
 test("a restart keeps every user message sent while it waits", withHome(async (home) => {
@@ -142,12 +140,12 @@ test("a restart keeps every user message sent while it waits", withHome(async (h
 
 test("a restart keeps an unanswered earlier user message without the steps since", withHome(async (home) => {
   const [msgs] = await grow(home, [TASK, ...step(500), DONE, say("user", "answered long ago"), ...step(501), DONE, FIX_Y], RECAP, asked);
-  assert.deepEqual((await restartAfter(home, msgs)).slice(1), [FIX_Y, ...step(800, 50)]);
+  assert.deepEqual((await restartAfter(home, msgs)).slice(1), [FIX_Y, ...padExchange(SID, LONG_PAD)]);
 }));
 
 test("a restart keeps no client reminder", withHome(async (home) => {
   const [msgs] = await grow(home, [TASK, ...step(500), say("user", "<system-reminder>todo list</system-reminder>")], RECAP, asked);
-  assert.deepEqual((await restartAfter(home, msgs)).slice(1), step(800, 50));
+  assert.deepEqual((await restartAfter(home, msgs)).slice(1), padExchange(SID, LONG_PAD));
 }));
 
 test("growth past the bound trims at once", withHome(async (home) => {
@@ -192,7 +190,7 @@ test("a long pad rides ordinary trims whole", withHome(async (home) => {
 
 test("up to the default the MCP server scales the section caps and a pad full in every section fits", withHome(async (home) => {
   for (const cap of [500, 2499, 2500]) {
-    const env = { HOME: home, SMARTER_COMPACT_STATE_DIR: home, CONTEXT_SCRATCHPAD_MAX_CHARS: String(cap) };
+    const env = { HOME: home, SMARTER_COMPACT_STATE_DIR: home, CONTEXT_SCRATCHPAD_MAX_CHARS: String(cap), ...NO_RECAP };
     const tool = contextStoreTools(env).at(-1);
     assert.match(tool.description, new RegExp(`At most ${cap} characters in all`));
     const caps = Object.fromEntries(SCRATCHPAD_SECTIONS.map((key) => [key,
@@ -207,7 +205,7 @@ test("up to the default the MCP server scales the section caps and a pad full in
     await assert.rejects(async () => call({ command: "create", file_text: "x".repeat(cap + 1) }), new RegExp(`over the ${cap} cap`));
   }
   for (const raw of [undefined, "", "499", "50001", "12k"]) {
-    assert.deepEqual(contextStoreTools({ CONTEXT_SCRATCHPAD_MAX_CHARS: raw }).at(-1), SCRATCHPAD_MCP_TOOL);
+    assert.deepEqual(contextStoreTools({ CONTEXT_SCRATCHPAD_MAX_CHARS: raw, ...NO_RECAP }).at(-1), SCRATCHPAD_MCP_TOOL);
   }
 }));
 
@@ -236,7 +234,8 @@ test("a raised cap limits only the whole pad, not a section", withHome(async (ho
 
 test("the tool text allows quoted lines only with the restart on", () => {
   const described = (value) => contextStoreTools({ CONTEXT_RECAP_RESTART: value }).at(-1).description;
-  for (const off of [undefined, "", "0"]) assert.equal(described(off), SCRATCHPAD_MCP_TOOL.description);
+  assert.equal(described("0"), SCRATCHPAD_MCP_TOOL.description);
+  for (const on of [undefined, ""]) assert.equal(described(on), described("1"));
   assert.match(SCRATCHPAD_MCP_TOOL.description, /; no logs, code or command output\. It persists/);
   assert.equal(described("1"), SCRATCHPAD_MCP_TOOL.description
     .replace("no logs, code or command output", "no long output").replace("At most 2500", "At most 6000")
@@ -265,7 +264,7 @@ test("eviction turns the restart off, so the server and the hook keep the defaul
 });
 
 test("a server that does not see the restart takes the cap the proxy recorded for the session", withHome(async (home) => {
-  const env = { HOME: home, SMARTER_COMPACT_STATE_DIR: home };
+  const env = { HOME: home, SMARTER_COMPACT_STATE_DIR: home, ...NO_RECAP };
   const facts = { session_id: SID, command: "create", facts: "x".repeat(5000) };
   await assert.rejects(async () => callContextStoreTool("smart_compact_scratchpad", facts, { env }), /facts would be/);
   const sessions = path.join(home, "context", "sessions");
@@ -276,9 +275,45 @@ test("a server that does not see the restart takes the cap the proxy recorded fo
   assert.equal(sessionPadText(env, SID).length, written.chars);
 }));
 
+test("a server that does not see that the restart is off takes no more than a trim shows", withHome(async (home) => {
+  const env = { HOME: home, SMARTER_COMPACT_STATE_DIR: home };
+  const write = (size) => callContextStoreTool("smart_compact_scratchpad", { session_id: SID, command: "create", file_text: "x".repeat(size) }, { env });
+  assert.equal((await write(6000)).max_chars, 6000);
+  await send(home, [TASK], { CONTEXT_SCRATCHPAD_MAX_CHARS: "" });
+  await assert.rejects(async () => write(2501), /over the 2500 cap/);
+  assert.equal((await write(2500)).max_chars, 2500);
+  await send(home, [TASK], { CONTEXT_SCRATCHPAD_MAX_CHARS: "", ...RECAP });
+  assert.equal((await write(6000)).max_chars, 6000);
+}));
+
+test("with the variable unset the restart is on, and a request without the pad tool or the pad trims as with it off", async () => {
+  const sent = async (env, tools) => {
+    let out;
+    await withHome(async (home) => {
+      const settings = trimSettings({ CONTEXT_TRIM_AT_TOKENS: "95000", CONTEXT_COMPRESS_OVER_TOKENS: "0", SMARTER_COMPACT_STATE_DIR: home, ...env }, home);
+      const views = [];
+      let msgs = [TASK];
+      for (let k = 0; k < 60; k++) {
+        msgs = [...msgs, ...step(k)];
+        views.push(await trimContext({ sessionID: SID, model: HAIKU, system: "S".repeat(40000), messages: structuredClone(msgs), tools }, settings));
+      }
+      assert.ok(events(home, "trim").length > 0);
+      for (const view of views) assert.ok(has(view, "THE TASK"));
+      assert.deepEqual(views.at(-1).at(-1), msgs.at(-1));
+      out = views;
+    })();
+    return out;
+  };
+  const pad = [{ name: "smart_compact_scratchpad" }];
+  for (const [env, tools] of [[{}, []], [{}, [{ name: "bash" }]], [{}, undefined], [{ CONTEXT_SCRATCHPAD: "0" }, pad]]) {
+    assert.deepEqual(await sent(env, tools), await sent({ ...env, ...NO_RECAP }, tools));
+  }
+  for (const env of [{}, { CONTEXT_RECAP_RESTART: "" }]) assert.ok(count(await sent(env, pad), RECAP_TAG) > 0);
+});
+
 test("only a raised cap's tool texts drop the section caps", () => {
   const texts = (cap) => {
-    const tool = contextStoreTools({ CONTEXT_SCRATCHPAD_MAX_CHARS: cap }).at(-1);
+    const tool = contextStoreTools({ CONTEXT_SCRATCHPAD_MAX_CHARS: cap, ...NO_RECAP }).at(-1);
     return [tool.description, ...SCRATCHPAD_SECTIONS.map((key) => tool.inputSchema.properties[key].description)];
   };
   const [described, ...fields] = texts("2501");
@@ -313,10 +348,11 @@ test("the notice goes on once, only for the requests that are on and an offered 
     assert.equal(system.length, pushed ? 2 : 1);
     return pushed ? system[1].text : null;
   };
-  assert.equal(add({}), null);
+  assert.equal(add(NO_RECAP), null);
+  assert.equal(add({}), add(RECAP));
   assert.equal(add({ ...RECAP, CONTEXT_SCRATCHPAD: "0" }), null);
   assert.equal(add(RECAP, recallToolNames([{ name: "bash" }])), null);
-  for (const [env, recap, nudges] of [[RECAP, true, false], [EVERY, false, true], [{ ...RECAP, ...EVERY }, true, true]]) {
+  for (const [env, recap, nudges] of [[RECAP, true, false], [{ ...NO_RECAP, ...EVERY }, false, true], [{ ...RECAP, ...EVERY }, true, true]]) {
     const text = add(env);
     assert.equal(text, contextNotice(names, recap, nudges));
     assert.deepEqual([text.includes(RECAP_TAG), text.includes(NUDGE_TAG)], [recap, nudges]);

@@ -57,7 +57,7 @@ function run(home, messages, env = {}, tools = undefined) {
 }
 
 const on = (home, messages, tools = [{ name: "smart_compact_scratchpad" }]) =>
-  run(home, messages, { CONTEXT_SCRATCHPAD: "1", CONTEXT_SCRATCHPAD_NUDGE_AT: LOW }, tools);
+  run(home, messages, { CONTEXT_SCRATCHPAD: "1", CONTEXT_RECAP_RESTART: "0", CONTEXT_SCRATCHPAD_NUDGE_AT: LOW }, tools);
 const ctx = (home) => path.join(home, "context");
 const padFile = (home, name = `${SID}.md`) => path.join(ctx(home), "scratchpad", name);
 const nudgedAt = (view) => view.flatMap((m, j) => (JSON.stringify(m).includes(NUDGE_TAG) ? [j] : []));
@@ -208,7 +208,7 @@ test("tool names resolve like the recall tools", () => {
 
 // The MCP tool.
 
-const padEnv = (home, on = "1") => ({ HOME: home, SMARTER_COMPACT_STATE_DIR: home, CONTEXT_SCRATCHPAD: on });
+const padEnv = (home, on = "1") => ({ HOME: home, SMARTER_COMPACT_STATE_DIR: home, CONTEXT_SCRATCHPAD: on, CONTEXT_RECAP_RESTART: "0" });
 const call = (home, args, on) => callContextStoreTool("smart_compact_scratchpad", { session_id: SID, ...args }, { env: padEnv(home, on) });
 
 test("the tool is listed by default and hidden with CONTEXT_SCRATCHPAD=0", withHome(async (home) => {
