@@ -105,6 +105,48 @@ test("without a pad write the wait ends in one ordinary trim", withHome(async (h
   assert.equal(asked(views.at(-1)), false);
 }));
 
+const say = (role, text) => ({ role, content: [{ type: "text", text }] });
+const FIX_Y = say("user", "also fix Y");
+const DONE = say("assistant", "done");
+
+/** The view of the restart after the agent writes its pad, checked for a sticky next request. */
+async function restartAfter(home, msgs) {
+  writePad(home, LONG_PAD);
+  msgs = [...msgs, ...step(800, 50)];
+  const view = await send(home, msgs, RECAP);
+  assert.equal(events(home, "recap_restart").length, 1);
+  assert.deepEqual((await send(home, [...msgs, ...step(900)], RECAP)).slice(0, view.length), view);
+  return view;
+}
+
+test("a restart keeps a user message sent with the pad request", withHome(async (home) => {
+  let [msgs] = await grow(home, [TASK], RECAP, asked);
+  rmHome(path.join(home, "context")); // a fresh session whose first request over the threshold ends with the message
+  msgs = [...msgs, DONE, FIX_Y];
+  assert.ok(asked((await send(home, msgs, RECAP)).slice(-1)));
+  const view = await restartAfter(home, msgs);
+  assert.deepEqual(view.slice(1), [FIX_Y, ...step(800, 50)]);
+}));
+
+test("a restart keeps every user message sent while it waits", withHome(async (home) => {
+  let [msgs] = await grow(home, [TASK], RECAP, asked);
+  msgs = [...msgs, DONE, FIX_Y];
+  await send(home, msgs, RECAP);
+  msgs = [...msgs, ...step(100, 100), say("user", "and fix Z")];
+  await send(home, msgs, RECAP);
+  assert.deepEqual((await restartAfter(home, msgs)).slice(1, 5), msgs.slice(-4));
+}));
+
+test("a restart keeps an unanswered earlier user message without the steps since", withHome(async (home) => {
+  const [msgs] = await grow(home, [TASK, ...step(500), DONE, say("user", "answered long ago"), ...step(501), DONE, FIX_Y], RECAP, asked);
+  assert.deepEqual((await restartAfter(home, msgs)).slice(1), [FIX_Y, ...step(800, 50)]);
+}));
+
+test("a restart keeps no client reminder", withHome(async (home) => {
+  const [msgs] = await grow(home, [TASK, ...step(500), say("user", "<system-reminder>todo list</system-reminder>")], RECAP, asked);
+  assert.deepEqual((await restartAfter(home, msgs)).slice(1), step(800, 50));
+}));
+
 test("growth past the bound trims at once", withHome(async (home) => {
   const [msgs] = await grow(home, [TASK], RECAP, asked);
   const view = await send(home, [...msgs, ...step(100, 60000)], RECAP);

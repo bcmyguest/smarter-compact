@@ -1703,20 +1703,42 @@ export function restartTail(items) {
   return [...calls].some((id) => answered.has(id)) ? top + 1 : j;
 }
 
-/** The restart view: pinned messages not in `released`, the task carrying the pad note, and every message from `tail` on; proxy recap_view. */
-export function recapView(items, first, tail, note) {
+/**
+ * [tail, kept indices before it] that hold the user messages a restart may not drop; proxy restart_keep. The tail
+ * starts no later than the first one from the pad request at `at` on. An earlier one is kept alone, without the steps
+ * since, unless the agent finished a turn after it. One sent with tool results brings their calls.
+ */
+export function restartKeep(items, first, at, tail) {
+  const kept = new Set();
+  let finished = false;
+  let after = tail;
+  for (let j = tail - 1; j > (first ?? -1); j--) {
+    if (isPinned(items[j])) continue;
+    finished ||= isReply(items[j]) && items[after]?.role !== "assistant";
+    after = j;
+    if (j < at && finished) break;
+    if (!userSpoke([items[j]])) continue;
+    const start = resultIds(items[j]).size ? restartTail(items.slice(0, j + 1)) : j;
+    if (j >= at) tail = start;
+    else for (let k = start; k <= j; k++) kept.add(k);
+  }
+  return [tail, new Set([...kept].filter((k) => k < tail).sort((a, b) => a - b))];
+}
+
+/** The restart view: pinned messages not in `released`, the task carrying the pad note, the `kept` ones, and every message from `tail` on; proxy recap_view. */
+export function recapView(items, first, tail, note, kept = new Set()) {
   const out = [];
   items.forEach((x, j) => {
     if (j === first) out.push(prependNote(x, note));
-    else if (j >= tail || (isPinned(x) && !released.has(x))) out.push(x);
+    else if (j >= tail || kept.has(j) || (isPinned(x) && !released.has(x))) out.push(x);
   });
   return out;
 }
 
 /** render's index map for recapView: every kept message in its un-noted form; proxy recap_shown. */
-export function recapShown(items, tail) {
+export function recapShown(items, tail, kept = new Set()) {
   const shown = new Map();
-  items.forEach((x, j) => { if (j >= tail || (isPinned(x) && !released.has(x))) shown.set(j, x); });
+  items.forEach((x, j) => { if (j >= tail || kept.has(j) || (isPinned(x) && !released.has(x))) shown.set(j, x); });
   return shown;
 }
 
@@ -2268,6 +2290,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
     let restarted = false;
     let recapEvent = null;
     let pending = false;
+    let spoken = new Set();
     const cap = settings.scratchpadMaxChars ?? SCRATCHPAD_MAX_CHARS;
     const recapOn = Boolean(settings.recapRestart && settings.scratchpad);
     if (recapOn) {
@@ -2283,8 +2306,9 @@ async function trimSession(request, settings, deps, { original, sid, store, item
             system = locate(items, entry.system, entry.system_fp);
             gone = release(items, system);
           }
-          rendered = recapView(sent, first, at, entry.restart_note);
-          shown = recapShown(sent, at);
+          spoken = new Set((entry.restart_keep ?? []).map(([j, fp]) => locate(items, j, fp)));
+          rendered = recapView(sent, first, at, entry.restart_note, spoken);
+          shown = recapShown(sent, at, spoken);
           // The restart view is what goes up: estimate it, so the next crossing is measured on real bytes.
           tokens = estimatePromptTokens(baseChars + sizeChars(old, rendered), state.usage, root, ratio);
           [cut, restarted] = [at, true];
@@ -2292,8 +2316,9 @@ async function trimSession(request, settings, deps, { original, sid, store, item
       }
       if (entry.recap != null) {
         const pad = store.peekScratchpad(sid);
-        const tail = pad && fingerprint(pad) !== entry.recap ? restartTail(sent) : null;
+        let tail = pad && fingerprint(pad) !== entry.recap ? restartTail(sent) : null;
         if (tail !== null && first !== null) {
+          [tail, spoken] = restartKeep(items, first, asked ?? entry.recap_at ?? 0, tail);
           store.readScratchpad(sid); // archives a copy, as a trim does
           // The instruction leaves with the turns, also when it sits on the newest one.
           [nudgePos, extra, asked] = [null, [], null];
@@ -2309,12 +2334,13 @@ async function trimSession(request, settings, deps, { original, sid, store, item
             note = `${note}\n${releasedNote(blobId(goneText))}`;
           }
           note = `${note}\n${RESTART_END}`;
-          const view = recapView(sent, first, tail, note);
-          const nextShown = recapShown(sent, tail);
+          const view = recapView(sent, first, tail, note, spoken);
+          const nextShown = recapShown(sent, tail, spoken);
           const after = estimatePromptTokens(baseChars + sizeChars(old, view), state.usage, root, ratio);
           recapEvent = { tokens_before: tokens, tokens_after: after, dropped: items.length - nextShown.size };
           threads.set(root, { restart_at: tail, restart_fp: fingerprint(items[tail]), restart_note: note,
             format: FORMAT, updated: utcNow(deps.now?.()), ...pickKeys(entry, STALL_KEYS),
+            ...(spoken.size ? { restart_keep: [...spoken].map((j) => [j, fingerprint(items[j])]) } : {}),
             ...(gone.length && system < items.length ? { system, system_fp: fingerprint(items[system]) } : {}) });
           while (threads.size > MAX_THREADS) threads.delete(threads.keys().next().value);
           store.saveTrim(sid, state);
@@ -2526,8 +2552,8 @@ async function trimSession(request, settings, deps, { original, sid, store, item
       sent = dress(base);
       shown = new Map();
       if (restarted) {
-        rendered = recapView(sent, first, cut, entry.restart_note);
-        shown = recapShown(sent, cut);
+        rendered = recapView(sent, first, cut, entry.restart_note, spoken);
+        shown = recapShown(sent, cut, spoken);
       } else rendered = render(sent, cut, note, first, gap, decorate, strip, clear, mode, shown, inputs, old, exempt, outcomes);
       nudge = { tokens_before: tokens };
     }

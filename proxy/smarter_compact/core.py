@@ -1035,21 +1035,45 @@ def restart_tail(adapter, items):
     return top + 1 if calls & answered else j
 
 
-def recap_view(adapter, items, first, tail, note):
-    """The restart view: pinned items not in adapter.released, the task carrying the pad note, and every item from
-    `tail` on."""
+def restart_keep(adapter, items, first, at, tail):
+    """(tail, kept indices before it) that hold the user messages a restart may not drop.
+
+    The tail starts no later than the first one from the pad request at `at` on. An earlier one is kept alone, without
+    the steps since, unless the agent finished a turn after it. One sent with tool results brings their calls.
+    """
+    kept, finished, after = set(), False, tail
+    for j in range(tail - 1, -1 if first is None else first, -1):
+        if adapter.is_pinned(items[j]):
+            continue
+        finished = finished or adapter.is_reply(items[j]) and not adapter.is_assistant(items[after])
+        after = j
+        if j < at and finished:
+            break
+        if _user_spoke(adapter, [items[j]]):
+            start = restart_tail(adapter, items[:j + 1]) if adapter.result_ids(items[j]) else j
+            if j >= at:
+                tail = start
+            else:
+                kept.update(range(start, j + 1))
+    return tail, frozenset(k for k in kept if k < tail)
+
+
+def recap_view(adapter, items, first, tail, note, kept=frozenset()):
+    """The restart view: pinned items not in adapter.released, the task carrying the pad note, the `kept` items
+    (restart_keep), and every item from `tail` on."""
     out = []
     for j, x in enumerate(items):
         if j == first:
             out.append(adapter.prepend_note(x, note))
-        elif j >= tail or (adapter.is_pinned(x) and j not in adapter.released):
+        elif j >= tail or j in kept or (adapter.is_pinned(x) and j not in adapter.released):
             out.append(x)
     return out
 
 
-def recap_shown(adapter, items, tail):
+def recap_shown(adapter, items, tail, kept=frozenset()):
     """render's index map for recap_view: every kept item in its un-noted form."""
-    return {j: x for j, x in enumerate(items) if j >= tail or (adapter.is_pinned(x) and j not in adapter.released)}
+    return {j: x for j, x in enumerate(items)
+            if j >= tail or j in kept or (adapter.is_pinned(x) and j not in adapter.released)}
 
 
 def render(adapter, items, cut, note, first=None, gap=None, strip=None, prose=False, shown=None, clear=None,
@@ -1742,7 +1766,7 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
                            "tokens_after": tokens, "dropped": len(evicted)}
         # CONTEXT_RECAP_RESTART: the restart stands in for the kept turns until the thread crosses the threshold
         # again; a due recap restarts on the first request whose pad was rewritten after the instruction.
-        restarted, recap_event, pending = False, None, False
+        restarted, recap_event, pending, spoken = False, None, False, frozenset()
         cap = settings.scratchpad_max_chars
         pad_names = recall_tool_names(request_tool_names(data)) if settings.scratchpad else None
         recap_on = settings.recap_restart and settings.scratchpad and not evicting
@@ -1758,8 +1782,9 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
                     if settings.system_keep_tokens > 0 and entry.get("system_fp"):
                         system = _locate(items, entry.get("system"), entry["system_fp"])
                         adapter.released = _released(adapter, items, system)
-                    view = recap_view(adapter, sent, first, at, entry["restart_note"])
-                    shown = recap_shown(adapter, sent, at)
+                    spoken = frozenset(_locate(items, j, fp) for j, fp in entry.get("restart_keep") or [])
+                    view = recap_view(adapter, sent, first, at, entry["restart_note"], spoken)
+                    shown = recap_shown(adapter, sent, at, spoken)
                     # The restart view is what goes up: estimate it, so the next crossing is measured on real bytes.
                     tokens = estimate_prompt_tokens(base_chars + _size(old, view), state.get("usage"), root, ratio)
                     cut, restarted = at, True
@@ -1767,6 +1792,8 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
                 pad = store.peek_scratchpad(sid)
                 tail = restart_tail(adapter, sent) if pad and fingerprint(pad) != entry["recap"] else None
                 if tail is not None and first is not None:
+                    tail, spoken = restart_keep(adapter, items, first, entry.get("recap_at", 0) if asked is None else asked,
+                                              tail)
                     store.read_scratchpad(sid)  # archives a copy, as a trim does
                     # The instruction leaves with the turns, also when it sits on the newest one.
                     nudge_pos, extra, asked = None, [], None
@@ -1780,13 +1807,15 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
                         store.write_blob(blob_id(gone), gone)
                         note = f"{note}\n{released_note(blob_id(gone))}"
                     note = f"{note}\n{RESTART_END}"
-                    view = recap_view(adapter, sent, first, tail, note)
-                    shown = recap_shown(adapter, sent, tail)
+                    view = recap_view(adapter, sent, first, tail, note, spoken)
+                    shown = recap_shown(adapter, sent, tail, spoken)
                     after = estimate_prompt_tokens(base_chars + _size(old, view), state.get("usage"), root, ratio)
                     recap_event = {"tokens_before": tokens, "tokens_after": after, "dropped": len(items) - len(shown)}
                     threads[root] = {"restart_at": tail, "restart_fp": fingerprint(items[tail]),
                                      "restart_note": note, "format": adapter.name, "updated": _utc_now(),
                                      **_stall_state(entry)}
+                    if spoken:
+                        threads[root]["restart_keep"] = [[j, fingerprint(items[j])] for j in sorted(spoken)]
                     if adapter.released and system < len(items):
                         threads[root].update(system=system, system_fp=fingerprint(items[system]))
                     while len(threads) > MAX_THREADS:
@@ -2034,7 +2063,8 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
             extra = [*extra, (note_at, added)]
             sent, shown = dress(base), {}
             if restarted:
-                view, shown = recap_view(adapter, sent, first, cut, entry["restart_note"]), recap_shown(adapter, sent, cut)
+                view = recap_view(adapter, sent, first, cut, entry["restart_note"], spoken)
+                shown = recap_shown(adapter, sent, cut, spoken)
             else:
                 view = render(radapter, sent, cut, note, first, gap, strip, mode, shown, clear, evict, inputs, old)
             nudge = {"tokens_before": tokens}

@@ -24,6 +24,9 @@ RECAP_TAG = "<compact-recap-restart>"
 NUDGE_TAG = "<compact-scratchpad-nudge>"
 RESULT_CHARS = 5000  # about 2K tokens a step at the default 2.5 characters per token
 LONG_PAD = "## Objective\nfix every bug\n\n## Unproven\n" + "\n".join(f"- bug {k}: cause not found" for k in range(300))
+TASK = {"role": "user", "content": "THE TASK"}
+FIX_Y = {"role": "user", "content": [{"type": "text", "text": "also fix Y"}]}
+DONE = {"role": "assistant", "content": [{"type": "text", "text": "done"}]}
 BAD_CAPS = ("", "0", "-1", "499", "50001", "12k", "1e4", "8000.0", "+8000", "٨٠٠٠")
 MODULE = (Path(__file__).resolve().parents[2] / "plugin" / "lib" / "context-trim.mjs").as_uri()
 TEXTS_JS = """
@@ -172,6 +175,57 @@ class LongNotesTests(Base):
         self.pad(LONG_PAD)
         self.recap([*msgs, *step(100), tail])
         self.assertEqual(len(self.events("recap_restart")), 1)
+
+    def restart_after(self, msgs):
+        """The view of the restart after the agent writes its pad, checked for tool pairs and a sticky next request."""
+        self.pad(LONG_PAD)
+        msgs = [*msgs, *pad_step(LONG_PAD)]
+        view = self.recap(msgs)
+        self.assertEqual(len(self.events("recap_restart")), 1)
+        blocks = [b for m in view for b in (m["content"] if isinstance(m["content"], list) else [])]
+        calls = [b["id"] for b in blocks if b["type"] == "tool_use"]
+        self.assertEqual(calls, [b["tool_use_id"] for b in blocks if b["type"] == "tool_result"])
+        self.assertEqual(self.recap([*msgs, *step(900)])[:len(view)], view)
+        return view
+
+    def test_a_restart_keeps_a_user_message_sent_with_the_pad_request(self):
+        msgs, _ = self.grow([TASK], lambda v: RECAP_TAG in json.dumps(v), self.recap)
+        shutil.rmtree(self.ctx)  # a fresh session whose first request over the threshold ends with the message
+        msgs = [*msgs, DONE, FIX_Y]
+        self.assertIn(RECAP_TAG, json.dumps(self.recap(msgs)[-1]))
+        view = self.restart_after(msgs)
+        self.assertEqual(view[1], FIX_Y)
+        self.assertEqual(len(view), 4)
+
+    def test_a_restart_keeps_every_user_message_sent_while_it_waits(self):
+        msgs, _ = self.grow([TASK], lambda v: RECAP_TAG in json.dumps(v), self.recap)
+        msgs = [*msgs, DONE, FIX_Y]
+        self.recap(msgs)
+        fix_z = {"role": "user", "content": [{"type": "text", "text": "and fix Z"}]}
+        msgs = [*msgs, *step(100, 100), fix_z]
+        self.recap(msgs)
+        self.assertEqual(self.restart_after(msgs)[1:5], [FIX_Y, *step(100, 100), fix_z])
+
+    def test_a_restart_keeps_an_unanswered_earlier_user_message_without_the_steps_since(self):
+        old = {"role": "user", "content": "answered long ago"}
+        msgs, _ = self.grow([TASK, *step(500), DONE, old, *step(501), DONE, FIX_Y], lambda v: RECAP_TAG in json.dumps(v),
+                            self.recap)
+        view = self.restart_after(msgs)
+        self.assertEqual(view[1], FIX_Y)
+        self.assertEqual(len(view), 4)
+        self.assertNotIn("answered long ago", json.dumps(view))
+
+    def test_a_restart_keeps_user_text_sent_with_a_tool_result_but_no_reminder(self):
+        def noted(k, text):
+            call, result = step(k, 100)
+            return [call, {**result, "content": [*result["content"], {"type": "text", "text": text}]}]
+
+        msgs, _ = self.grow([TASK, *step(500), *noted(501, "also fix Y"),
+                             *noted(502, "<system-reminder>todo list</system-reminder>")],
+                            lambda v: RECAP_TAG in json.dumps(v), self.recap)
+        view = self.restart_after(msgs)
+        self.assertEqual(view[1:3], noted(501, "also fix Y"))
+        self.assertEqual(len(view), 5)
 
     def test_a_long_pad_rides_ordinary_trims_whole(self):
         self.pad(LONG_PAD)

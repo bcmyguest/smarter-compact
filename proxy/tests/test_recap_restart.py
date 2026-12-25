@@ -111,14 +111,13 @@ class RecapRestartTests(Base):
         nxt = reply(msgs, 1)
         view = self.on(nxt)["messages"]
         dumped = json.dumps(view)
-        # The task with the pad note, the open call and its result: nothing else from the older turns.
-        self.assertEqual(len(view), 3)
+        # The task with the pad note, the user message sent with the request, the open call and its result.
+        self.assertEqual(len(view), 4)
         self.assertEqual(view[0]["content"][1:], msgs[0]["content"])
-        self.assertEqual(view[1], nxt[-2])
-        self.assertEqual(view[2], nxt[-1])
+        self.assertEqual(view[1:], nxt[-3:])
         self.assertIn(RESTART_LABEL, dumped)
         self.assertIn("fix the flaky test", dumped)
-        for gone in ("question 1", "question 2", "question 3", "next 0", "out 2"):
+        for gone in ("question 1", "question 2", "question 3", "out 2"):
             self.assertNotIn(gone, dumped)
         events = self.events("recap_restart")
         self.assertEqual(len(events), 1)
@@ -140,9 +139,9 @@ class RecapRestartTests(Base):
         self.pad(PAD)
         nxt = ask(msgs, 1)
         view = self.on(nxt)["messages"]
-        self.assertEqual(len(view), 2)
+        self.assertEqual(len(view), 3)
         self.assertEqual(view[0]["content"][1:], msgs[0]["content"])
-        self.assertEqual(view[1], nxt[-1])
+        self.assertEqual(view[1:], nxt[-2:])
         self.assertIn("fix the flaky test", json.dumps(view))
         self.assertEqual(tool_pairs(view), (set(), set()))
 
