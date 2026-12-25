@@ -20,9 +20,9 @@ HOOK_CHARS = 1500
 NATIVE_WINDOWS = {"native": "128000", "native250": "250000"}
 # PLAN-sizes.md: every arm runs the build in /sandbox/sc/$BUILD (notes); both the proxy and the MCP server get these settings.
 SIZES = {
-    "keep50": {},
-    "keep25-notes6": {"CONTEXT_TRIM_TO_TOKENS": "25000", "CONTEXT_SCRATCHPAD_MAX_CHARS": "6000"},
-    "keep25-notes12": {"CONTEXT_TRIM_TO_TOKENS": "25000", "CONTEXT_SCRATCHPAD_MAX_CHARS": "12000"},
+    "keep50": {"CONTEXT_RECAP_RESTART": "0"},
+    "keep25-notes6": {"CONTEXT_RECAP_RESTART": "0", "CONTEXT_TRIM_TO_TOKENS": "25000", "CONTEXT_SCRATCHPAD_MAX_CHARS": "6000"},
+    "keep25-notes12": {"CONTEXT_RECAP_RESTART": "0", "CONTEXT_TRIM_TO_TOKENS": "25000", "CONTEXT_SCRATCHPAD_MAX_CHARS": "12000"},
     "restart12": {"CONTEXT_RECAP_RESTART": "1", "CONTEXT_SCRATCHPAD_MAX_CHARS": "12000"},
     "restart12-every": {"CONTEXT_RECAP_RESTART": "1", "CONTEXT_SCRATCHPAD_MAX_CHARS": "12000",
                         "CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS": "20000"},

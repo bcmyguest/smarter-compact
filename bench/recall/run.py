@@ -103,7 +103,7 @@ def session(arm, task, run, port, flags, allowed, feed):
         env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = NATIVE_WINDOWS[arm]
     else:
         name, _, restart = arm.partition("+")
-        extra = {"CONTEXT_RECAP_RESTART": "1"} if restart else {}
+        extra = {"CONTEXT_RECAP_RESTART": "1"} if restart else {"CONTEXT_RECAP_RESTART": "0"}
         code, key, state = Path("/sandbox/sc") / name, "sk-bench-local", run / "state"
         penv = {k: v for k, v in env.items() if k != "CLAUDE_CODE_OAUTH_TOKEN"}
         penv.update(LITELLM_MASTER_KEY=key, SMARTER_COMPACT_STATE_DIR=str(state), CONTEXT_DEBUG_SHAPES="1",
