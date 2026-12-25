@@ -29,6 +29,8 @@ Written before these runs. In the first 12 runs this branch missed one kind of t
 - **Added before any of these runs was graded:** `native` on the same four seeds, as a reference. The decision below compares `doubts` with `stop` only.
 - **Main measure:** tickets fixed over the four seeds. Also reported: `again`, cost, and whether the pad's section was used.
 - **Decision:** claim better quality only if `doubts` fixes at least 4 more tickets in total and is lower on no seed by more than 1. If it fixes 2 or more fewer in total, drop it. Anything between is no measured difference.
+- **Result:** dropped. `doubts` fixed 138 of 150 tickets and `stop` fixed 140 (seeds 6–9: 34, 36, 33, 35 against 33, 35, 36, 36), at $0.29 and $0.28 a session. The agent did use the section, in 41 of 59 pad writes.
+- **`native` on the same seeds:** 36, 10, 36 and 38, or 120 of 150, at $0.14 a session. On seed 7 it stopped after one compaction with 27 tickets open. Without that seed it fixed 110 of 113 and `stop` fixed 105.
 - A run that dies on a login, rate-limit or network error is repeated and named here.
 
 ## Results (2026-12-24)
