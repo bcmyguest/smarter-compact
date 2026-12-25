@@ -117,6 +117,8 @@ SCRATCHPAD_TOOL = "smart_compact_scratchpad"
 # Heads the pad in every trim note; the pad persists across trims, so it may predate recent work.
 SCRATCHPAD_LABEL = "Your scratchpad, kept across trims (possibly stale; update it if the goal, plan or a key fact changed):"
 _SCRATCHPAD_TOOL_RE = re.compile(r"(?:^|[^a-z0-9])smart_compact_scratchpad$")
+# The pad a successful write left, and the one it edited; clients may escape the quotes. Same in the plugin.
+_PAD_REV_RE = re.compile(r'"max_chars\\*":\s*[0-9]+,\s*\\*"rev\\*":\s*\\*"([0-9a-f]{12})\\*"(?:,\s*\\*"base\\*":\s*\\*"([0-9a-f]{12}))?')
 # What each pad section holds, listed by the nudge, the recap instruction and the MCP tool (docs/scratchpad.md).
 SCRATCHPAD_GLOSS = {
     "objective": "the goal and how it is checked",
@@ -944,6 +946,22 @@ def _ledger_steps(adapter, items):
                 name, args = calls.pop(rid)
                 steps.append((j, rid, name, args, text, _is_error(is_error, text)))
     return steps
+
+
+def pad_rev(text):
+    """Names a pad's text in the tool result that wrote it; the MCP server's padRev."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+def own_pad(adapter, items, at, pad):
+    """Whether the thread itself wrote all of pad, last after items[at]: its notes alone may restart it."""
+    rev, last = None, -1
+    for j, _, name, args, text, _ in _ledger_steps(adapter, items):
+        wrote = _PAD_REV_RE.search(text) if _SCRATCHPAD_TOOL_RE.search(name or "") and args.get("command") != "view" else None
+        if wrote:
+            # An edit of a pad another thread left keeps that thread's notes.
+            rev, last = wrote[1] if wrote[2] is None or wrote[2] == rev else None, j
+    return last > at and rev == pad_rev(pad)
 
 
 def _visible(adapter, items, shown, j, rid):
@@ -1905,7 +1923,7 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
                                                                    state.get("usage"), root, ratio),
                            "tokens_after": tokens, "dropped": len(evicted)}
         # CONTEXT_RECAP_RESTART: the restart stands in for the kept turns until the thread crosses the threshold
-        # again; a due recap restarts on the first request whose pad was rewritten after the instruction.
+        # again; a due recap restarts on the first request whose pad this thread rewrote after the instruction (own_pad).
         restarted, recap_event, pending, spoken = False, None, False, frozenset()
         cap = settings.scratchpad_max_chars
         pad_names = recall_tool_names(request_tool_names(data)) if settings.scratchpad else None
@@ -1937,10 +1955,10 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
                     cut, restarted = at, True
             if entry.get("recap") is not None:
                 pad = store.peek_scratchpad(sid)
-                tail = restart_tail(adapter, sent) if pad and fingerprint(pad) != entry["recap"] else None
+                since_ask = entry.get("recap_at", 0) if asked is None else asked
+                tail = restart_tail(adapter, sent) if pad and own_pad(adapter, original, since_ask, pad) else None
                 if tail is not None and first is not None:
-                    tail, spoken = restart_keep(adapter, items, first, entry.get("recap_at", 0) if asked is None else asked,
-                                              tail)
+                    tail, spoken = restart_keep(adapter, items, first, since_ask, tail)
                     store.read_scratchpad(sid)  # archives a copy, as a trim does
                     # The instruction leaves with the turns, also when it sits on the newest one.
                     nudge_pos, extra, asked = None, [], None

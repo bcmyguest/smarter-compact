@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from pad_writes import PadWrites, pad_exchange  # noqa: E402
 from test_context_proxy import SID, Base, headers  # noqa: E402
 
 from smarter_compact.core import (  # noqa: E402
@@ -61,16 +62,16 @@ def step(k, size=RESULT_CHARS):
 
 def pad_step(pad):
     """The exchange in which the agent writes its pad."""
-    return [{"role": "assistant", "content": [{"type": "tool_use", "id": "pad", "name": "smart_compact_scratchpad",
-                                               "input": {"command": "create", "file_text": pad}}]},
-            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "pad", "content": "{\"chars\": 1}"}]}]
+    return pad_exchange(pad)
 
 
-class LongNotesTests(Base):
+class LongNotesTests(PadWrites, Base):
     def send(self, msgs, model=HAIKU, **env):
         """The messages sent for msgs, under settings read from the environment a benchmark arm sets."""
         env = {"SMARTER_COMPACT_STATE_DIR": self.tmp.name, "CONTEXT_TRIM_AT_TOKENS": "95000",
                "CONTEXT_SCRATCHPAD_MAX_CHARS": "12000", "CONTEXT_COMPRESS_OVER_TOKENS": "0", **RECAP_OFF, **env}
+        if env["CONTEXT_RECAP_RESTART"] != "0":
+            msgs = self.with_writes(msgs)
         data = {"model": model, "system": [{"type": "text", "text": "S" * 40000}], "messages": copy.deepcopy(msgs),
                 "tools": [{"name": "Bash"}, {"name": "smart_compact_scratchpad"}], **headers(SID)}
         return process_request(data, "anthropic_messages", Settings.from_env(env))["messages"]
@@ -87,10 +88,6 @@ class LongNotesTests(Base):
             if until(views[-1]):
                 return msgs, views
         self.fail("never reached")
-
-    def pad(self, text):
-        (self.ctx / "scratchpad").mkdir(parents=True, exist_ok=True)
-        (self.ctx / "scratchpad" / f"{SID}.md").write_text(text)
 
     def events(self, kind):
         conn = sqlite3.connect(self.ctx / "sessions" / f"{SID}.db")

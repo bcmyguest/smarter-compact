@@ -12,6 +12,7 @@ import {
   SCRATCHPAD_MCP_TOOL, SCRATCHPAD_SECTIONS, callContextStoreTool, contextStoreTools,
 } from "../plugin/lib/mcp/context-store.mjs";
 import { RESTART_GLOSS } from "../plugin/lib/context-store.mjs";
+import { padExchange, withWrites, writePad as writeOwnPad } from "./pad-writes.mjs";
 import { rmHome } from "./rm-home.mjs";
 
 // Same cases as proxy/tests/test_long_notes.py on the OpenCode path, and the pad cap in the MCP server and the hook.
@@ -44,7 +45,7 @@ function withHome(fn) {
 function send(home, messages, env, model = HAIKU) {
   const settings = trimSettings({ CONTEXT_TRIM_AT_TOKENS: "95000", CONTEXT_SCRATCHPAD_MAX_CHARS: "12000",
     CONTEXT_RECAP_RESTART: "0", CONTEXT_COMPRESS_OVER_TOKENS: "0", SMARTER_COMPACT_STATE_DIR: home, ...env }, home);
-  return trimContext({ sessionID: SID, model, system: "S".repeat(40000), messages: structuredClone(messages),
+  return trimContext({ sessionID: SID, model, system: "S".repeat(40000), messages: structuredClone((env?.CONTEXT_RECAP_RESTART ?? "0") === "0" ? messages : withWrites(home, SID, messages)),
     tools: [{ name: "smart_compact_scratchpad" }] }, settings);
 }
 
@@ -58,11 +59,7 @@ async function grow(home, msgs, env, until, start = 0) {
   throw new Error("never reached");
 }
 
-function writePad(home, text) {
-  const file = path.join(home, "context", "scratchpad", `${SID}.md`);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, text);
-}
+const writePad = (home, text) => writeOwnPad(home, SID, text);
 
 function events(home, kind) {
   const db = new DatabaseSync(path.join(home, "context", "sessions", `${SID}.db`));
@@ -116,7 +113,7 @@ const DONE = say("assistant", "done");
 /** The view of the restart after the agent writes its pad, checked for a sticky next request. */
 async function restartAfter(home, msgs) {
   writePad(home, LONG_PAD);
-  msgs = [...msgs, ...step(800, 50)];
+  msgs = [...msgs, ...padExchange(SID, LONG_PAD)];
   const view = await send(home, msgs, RECAP);
   assert.equal(events(home, "recap_restart").length, 1);
   assert.deepEqual((await send(home, [...msgs, ...step(900)], RECAP)).slice(0, view.length), view);
@@ -129,7 +126,7 @@ test("a restart keeps a user message sent with the pad request", withHome(async 
   msgs = [...msgs, DONE, FIX_Y];
   assert.ok(asked((await send(home, msgs, RECAP)).slice(-1)));
   const view = await restartAfter(home, msgs);
-  assert.deepEqual(view.slice(1), [FIX_Y, ...step(800, 50)]);
+  assert.deepEqual(view.slice(1), [FIX_Y, ...padExchange(SID, LONG_PAD)]);
 }));
 
 test("a restart keeps every user message sent while it waits", withHome(async (home) => {
@@ -143,12 +140,12 @@ test("a restart keeps every user message sent while it waits", withHome(async (h
 
 test("a restart keeps an unanswered earlier user message without the steps since", withHome(async (home) => {
   const [msgs] = await grow(home, [TASK, ...step(500), DONE, say("user", "answered long ago"), ...step(501), DONE, FIX_Y], RECAP, asked);
-  assert.deepEqual((await restartAfter(home, msgs)).slice(1), [FIX_Y, ...step(800, 50)]);
+  assert.deepEqual((await restartAfter(home, msgs)).slice(1), [FIX_Y, ...padExchange(SID, LONG_PAD)]);
 }));
 
 test("a restart keeps no client reminder", withHome(async (home) => {
   const [msgs] = await grow(home, [TASK, ...step(500), say("user", "<system-reminder>todo list</system-reminder>")], RECAP, asked);
-  assert.deepEqual((await restartAfter(home, msgs)).slice(1), step(800, 50));
+  assert.deepEqual((await restartAfter(home, msgs)).slice(1), padExchange(SID, LONG_PAD));
 }));
 
 test("growth past the bound trims at once", withHome(async (home) => {

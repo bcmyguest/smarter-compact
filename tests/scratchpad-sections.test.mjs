@@ -199,7 +199,7 @@ test("other tags stay in the field untouched", withHome(async (home) => {
   ]) {
     const result = await call(home, { command: "create", objective: "o", facts });
     assert.equal(readPad(home), padOf({ objective: "o", facts }));
-    assert.deepEqual(Object.keys(result), ["session_id", "command", "chars", "max_chars"]);
+    assert.deepEqual(Object.keys(result), ["session_id", "command", "chars", "max_chars", "rev"]);
   }
   const text = "f</facts>\n<changes>c</changes>";
   await call(home, { command: "create", file_text: text });

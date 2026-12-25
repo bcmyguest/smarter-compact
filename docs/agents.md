@@ -5,7 +5,7 @@ Smart compaction needs something that **sees and rewrites the model request** be
 | Tier | Agents | How |
 | --- | --- | --- |
 | **Full trim (proxy)** | Claude Code, Codex, OpenCode 1 | `smarter-compact enable` points the CLI at the loopback LiteLLM proxy; every turn is stored and at the token threshold older turns drop off the wire, by default through a [recap restart](context-management.md#recap-restart) (`CONTEXT_RECAP_RESTART=0` turns it off) ([context proxy](context-proxy.md)). |
-| **Full trim (in-process)** | OpenCode 2, Pi | JS port of the trim core in the agent's **`context` hook**, with the recap restart, prose strip, observation masking and the progress note. No proxy URL. |
+| **Full trim (in-process)** | OpenCode 2, Pi | JS port of the trim core in the agent's **`context` hook**, with the recap restart (OpenCode 2 only: Pi never gets the scratchpad tool), prose strip, observation masking and the progress note. No proxy URL. |
 | **Search only** | Cursor Agent, Copilot CLI | MCP tools and session hooks; the model context is not trimmed. |
 | **Pad across compaction (hooks only)** | Claude Code, Codex | No proxy. `smarter-compact hooks install` re-injects the scratchpad after the agent's own compaction; search stays on MCP. |
 

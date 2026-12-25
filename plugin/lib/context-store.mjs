@@ -1,4 +1,5 @@
 /** Hook side of the context store contract (docs/context-store.md). */
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -59,6 +60,9 @@ export function scratchpadMaxChars(env = process.env) {
   if (value >= low && value <= high) return value;
   return restartPadOn(env) ? RESTART_SCRATCHPAD_MAX_CHARS : SCRATCHPAD_MAX_CHARS;
 }
+
+/** Names a pad's text in the tool result that wrote it; proxy pad_rev. */
+export const padRev = (text) => crypto.createHash("sha256").update(text).digest("hex").slice(0, 12);
 
 /** The cap a restarting proxy or plugin told this session's agent (trim state pad_cap; pad_limit: one that only trims), 0 when none. */
 export function askedPadChars(root, sid, key = "pad_cap") {

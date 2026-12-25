@@ -15,7 +15,7 @@ import { embeddingEndpoint } from "./local-embedding.mjs";
 import {
   LEDGER_HEAD, LEDGER_MAX, POINTERS_MAX_CHARS, REUSE_PREFIX, SAID_MAX_CHARS, coreId, effects, ledgerBlock, nudgeLine, pointers, reduceLog, runOutcome, said, testCommand, walk,
 } from "./context-ledger.mjs";
-import { SCRATCHPAD_MAX_CHARS, RESTART_GLOSS, SCRATCHPAD_GLOSS, contextRoot, recapRestartOn, sanitizeSessionId, scratchpadMaxChars } from "./context-store.mjs";
+import { SCRATCHPAD_MAX_CHARS, RESTART_GLOSS, SCRATCHPAD_GLOSS, contextRoot, padRev, recapRestartOn, sanitizeSessionId, scratchpadMaxChars } from "./context-store.mjs";
 import { blobRef, chain, contentKey, dropSession, openSession, scheduleEmbedding, storeSettings } from "./session-db.mjs";
 
 const SURROGATE_RE = /[\uD800-\uDFFF]/;
@@ -122,6 +122,8 @@ const SCRATCHPAD_TOOL = "smart_compact_scratchpad";
 // Heads the pad in every trim note; same as SCRATCHPAD_LABEL in proxy core.py.
 export const SCRATCHPAD_LABEL = "Your scratchpad, kept across trims (possibly stale; update it if the goal, plan or a key fact changed):";
 const SCRATCHPAD_TOOL_RE = /(?:^|[^a-z0-9])smart_compact_scratchpad$/;
+// The pad a successful write left, and the one it edited; same as _PAD_REV_RE in proxy core.py.
+const PAD_REV_RE = /"max_chars\\*":\s*\d+,\s*\\*"rev\\*":\s*\\*"([0-9a-f]{12})\\*"(?:,\s*\\*"base\\*":\s*\\*"([0-9a-f]{12}))?/;
 /** Texts clients send in the user role that no user wrote; proxy _CLIENT_TEXT_RE. */
 const CLIENT_TEXT_RE = new RegExp("^(?:(?:Stop|TeammateIdle|TaskCreated|TaskCompleted) hook feedback:|\\[Request interrupted(?: by user|:)"
   + "|\\[SYSTEM NOTIFICATION - NOT USER INPUT\\]|\\[MESSAGE FROM NON-USER SOURCE|\\[SCHEDULED TASK - AUTOMATED FIRING"
@@ -1496,6 +1498,17 @@ function ledgerSteps(items) {
   return steps;
 }
 
+/** Whether the thread itself wrote all of pad, last after items[at]: its notes alone may restart it; proxy own_pad. */
+export function ownPad(items, at, pad) {
+  let [rev, last] = [null, -1];
+  for (const [j, , name, args, text] of ledgerSteps(items)) {
+    const wrote = SCRATCHPAD_TOOL_RE.test(name ?? "") && args.command !== "view" ? PAD_REV_RE.exec(text) : null;
+    // An edit of a pad another thread left keeps that thread's notes.
+    if (wrote) [rev, last] = [wrote[2] === undefined || wrote[2] === rev ? wrote[1] : null, j];
+  }
+  return last > at && rev === padRev(pad);
+}
+
 /** Whether the view (shown) carries result id of items[j] in full; proxy _visible. */
 function visibleIn(items, shown, j, id) {
   const full = j >= 0 && j < items.length ? resultTexts(items[j]).get(id) : undefined;
@@ -2385,7 +2398,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
       }
     }
     // CONTEXT_RECAP_RESTART: the restart stands in for the kept turns until the thread crosses the threshold
-    // again; a due recap restarts on the first request whose pad was rewritten after the instruction.
+    // again; a due recap restarts on the first request whose pad this thread rewrote after the instruction (ownPad).
     let restarted = false;
     let recapEvent = null;
     let pending = false;
@@ -2424,7 +2437,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
       }
       if (entry.recap != null) {
         const pad = store.peekScratchpad(sid);
-        let tail = pad && fingerprint(pad) !== entry.recap ? restartTail(sent) : null;
+        let tail = pad && ownPad(original, asked ?? entry.recap_at ?? 0, pad) ? restartTail(sent) : null;
         if (tail !== null && first !== null) {
           [tail, spoken] = restartKeep(items, first, asked ?? entry.recap_at ?? 0, tail);
           store.readScratchpad(sid); // archives a copy, as a trim does
