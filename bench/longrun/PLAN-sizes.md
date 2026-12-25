@@ -43,3 +43,8 @@ being fixed lets a section use room the others leave free. The restart sessions 
 (`notes2`) and are reported as they are. The restart arm goes to the confirm step on the fixed build only if, on seeds 1, 2, 3
 and 5, it passes the quality rule above and costs no more than 10% above the cheapest arm that passes; otherwise restart stays
 an option that is off by default and no further sessions are bought for it.
+
+Correction, 25 Dec, 01:55: the refused sections were not long. Haiku put several sections into one field with tags such as
+`</facts><changes>` between them, in 10 of 13 writes of that session, and in 22 of 123 and 22 of 111 writes of the earlier
+runs. A second fix separates them. It changes notes in every arm, so the confirm step runs on one build that has it, for the
+chosen arm and for `keep50` alike.
