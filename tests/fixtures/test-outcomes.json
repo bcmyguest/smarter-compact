@@ -78,5 +78,15 @@
   "name": "numbered source lines",
   "text": "0\t=== 1 failed, 300 passed in 2.10s ===\n1\t=== 1 failed, 300 passed in 2.10s ===\n2\t=== 1 failed, 300 passed in 2.10s ===\n3\t=== 1 failed, 300 passed in 2.10s ===\n4\t=== 1 failed, 300 passed in 2.10s ===\n5\t=== 1 failed, 300 passed in 2.10s ===\n6\t=== 1 failed, 300 passed in 2.10s ===\n7\t=== 1 failed, 300 passed in 2.10s ===\n8\t=== 1 failed, 300 passed in 2.10s ===\n9\t=== 1 failed, 300 passed in 2.10s ===\n10\t=== 1 failed, 300 passed in 2.10s ===\n11\t=== 1 failed, 300 passed in 2.10s ===\n12\t=== 1 failed, 300 passed in 2.10s ===\n13\t=== 1 failed, 300 passed in 2.10s ===\n14\t=== 1 failed, 300 passed in 2.10s ===\n15\t=== 1 failed, 300 passed in 2.10s ===\n16\t=== 1 failed, 300 passed in 2.10s ===\n17\t=== 1 failed, 300 passed in 2.10s ===\n18\t=== 1 failed, 300 passed in 2.10s ===\n19\t=== 1 failed, 300 passed in 2.10s ===\n",
   "placeholder": "[smarter-compact: tool output cleared to save context; smart_compact_get(id=\"416bcd62731ed11b\") returns it]"
+ },
+ {
+  "name": "vitest unhandled error",
+  "text": "\n✓ src/a.test.ts (9 tests) 5ms\n⎯⎯ Unhandled Errors ⎯⎯\n  at x\n⎯⎯ Unhandled Errors ⎯⎯\n  at x\n⎯⎯ Unhandled Errors ⎯⎯\n  at x\n⎯⎯ Unhandled Errors ⎯⎯\n  at x\n⎯⎯ Unhandled Errors ⎯⎯\n  at x\n⎯⎯ Unhandled Errors ⎯⎯\n  at x\n⎯⎯ Unhandled Errors ⎯⎯\n  at x\n⎯⎯ Unhandled Errors ⎯⎯\n  at x\n⎯⎯ Unhandled Errors ⎯⎯\n  at x\n⎯⎯ Unhandled Errors ⎯⎯\n  at x\n\n Test Files  2 passed (2)\n      Tests  9 passed (9)\n     Errors  1 error\n   Start at  10:00:00\n",
+  "placeholder": "[smarter-compact: tool output cleared to save context; smart_compact_get(id=\"3955f7a0c524764a\") returns it]\nTest outcome: Test Files 2 passed (2); Tests 9 passed (9); Errors 1 error"
+ },
+ {
+  "name": "carriage returns and spaces",
+  "text": "\r\r a \r \r= =Tests: 007 passed,\t \t2 total\r\r\nTests: 007 passed,\t \t2 = total\r\r\n\rx\r Tests: 1 00failed, 3 total \t\r",
+  "placeholder": "[smarter-compact: tool output cleared to save context; smart_compact_get(id=\"52752ed065b99af1\") returns it]\nTest outcome: Tests: 007 passed, 2 = total; Tests: 1 00failed, 3 total"
  }
 ]

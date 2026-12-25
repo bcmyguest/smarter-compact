@@ -54,13 +54,16 @@ _SUMMARY_RE = re.compile(
     r"|^test result: (?:ok|FAILED)\. [0-9]+ passed; [^\n]*$"
     r"|^(?:Tests|Test Suites): +[0-9][^\n]* total$"
     r"|^(?:Test Files|Tests) +[0-9]+ (?:failed|passed|skipped|todo)(?: \| [0-9]+ [a-z]+)* \([0-9]+\)$"
+    r"|^Errors +[0-9]+ errors?$"
     r"|^[ℹ#] (?:(?:tests|pass|fail) [0-9]+|cancelled [1-9][0-9]*)$"
     r"|^\[(?:INFO|WARNING|ERROR)\] Tests run: [0-9]+, Failures: [0-9]+, Errors: [0-9]+, Skipped: [0-9]+$")
 # unittest's verdict: read only after its "Ran N tests" line.
 _VERDICT_RE = re.compile(r"^(?:OK|FAILED|NO TESTS RAN)(?: \([a-z0-9=, ]+\))?$")
 _EXIT_CODE_RE = re.compile(r"^Exit code [1-9][0-9]*$")
-_FAILED_RE = re.compile(r"[1-9][0-9]* (?:failed|errors?)|FAILED|^FAIL|fail [1-9]|cancelled [1-9]|(?:Failures|Errors): [1-9]")
-_PASSED_RE = re.compile(r"[1-9][0-9]* passed|^OK|^ok(?![^\n]*no tests to run)|pass [1-9]|Tests run: [1-9]")
+# (?<![0-9]) starts a count at its first digit, so a long digit run is read once.
+_FAILED_RE = re.compile(r"(?<![0-9])0*[1-9][0-9]* (?:failed|errors?)|FAILED|^FAIL|fail [1-9]|cancelled [1-9]"
+                        r"|(?:Failures|Errors): [1-9]")
+_PASSED_RE = re.compile(r"(?<![0-9])0*[1-9][0-9]* passed|^OK|^ok(?![^\n]*no tests to run)|pass [1-9]|Tests run: [1-9]")
 # A failing test's line; the first group that matched is its name as printed.
 _FAILED_TEST_RE = re.compile(
     r"^((?:FAILED|ERROR) [^ ]+\.py(?:::[^\n]+?)?)(?: - [^\n]*)?$|^((?:FAIL|ERROR): [^ ]+ \([^)]+\))|^(--- FAIL: [^ ]+)"
@@ -119,8 +122,9 @@ def run_outcome(text):
     passed = not failed and any(_PASSED_RE.search(s) for s in summary)
     if failed:
         # Lines of packages that passed come last, so the cap never hides a failure behind them.
-        fine = [s for s in summary if s.startswith(("ok", "test result: ok"))]
-        summary = exits + [s for s in summary if s not in fine] + names + fine
+        fine = ("ok", "test result: ok")
+        summary = (exits + [s for s in summary if not s.startswith(fine)] + names
+                   + [s for s in summary if s.startswith(fine)])
     items = list(dict.fromkeys(re.sub(r"[ \t]+", " ", s).strip("= ") for s in summary))
     out, used = [], 0
     for item in items:

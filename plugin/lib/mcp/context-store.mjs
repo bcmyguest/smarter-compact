@@ -50,7 +50,7 @@ const SQL_RESULT_MAX_CHARS = 30_000;
 const SQL_MAX_CHARS = 10_000;
 const STATUS_MAX_HOURS = 24 * 30;
 // CONTEXT_SCRATCHPAD: the pad's cap; the proxy injects at most this much (SCRATCHPAD_MAX_CHARS in core.py).
-export const SCRATCHPAD_MAX_CHARS = 2500;
+export const SCRATCHPAD_MAX_CHARS = 2768;
 const SCRATCHPAD_COMMANDS = ["view", "update", "create", "str_replace", "insert"];
 // The pad's seven sections, in render order; all but unproven are the names ai-collab's session pad writes (lib/pad.ts).
 export const SCRATCHPAD_SECTIONS = ["objective", "facts", "changes", "verification", "unproven", "dead_ends", "remaining_plan"];
@@ -59,7 +59,7 @@ const SCRATCHPAD_HEADINGS = {
   objective: "Objective", facts: "Facts and decisions", changes: "Changes",
   verification: "Verification", unproven: "Unproven", dead_ends: "Dead ends", remaining_plan: "Remaining plan",
 };
-// One section's cap on a written value; the caps sum to 2,650, so a pad full in every section meets the total cap first.
+// One section's cap on a written value; the caps sum to 2,650, and the headings and blank lines add 118: SCRATCHPAD_MAX_CHARS holds a pad full in every section.
 const SCRATCHPAD_SECTION_MAX = { objective: 300, facts: 600, changes: 400, verification: 400, unproven: 300, dead_ends: 300, remaining_plan: 350 };
 // What each section holds; the tool schema and the nudge teach the same list.
 const SCRATCHPAD_GLOSS = {

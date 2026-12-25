@@ -71,15 +71,15 @@ test("CONTEXT_SCRATCHPAD=0 returns nothing even with a pad", (t) => {
   assert.deepEqual(JSON.parse(r.stdout), {});
 });
 
-test("a pad over the cap is cut to 2,500 characters", (t) => {
+test("a pad over the cap is cut to 2,768 characters", (t) => {
   t.after(() => fs.rmSync(tmp.home, { recursive: true, force: true }));
   const tmp = tmpHome();
   writePad(tmp.state, "s1", "x".repeat(3000));
   const r = runHook({ hook_event_name: "SessionStart", source: "compact", session_id: "s1" }, tmp);
   assert.equal(r.status, 0, r.stderr);
   const ctx = JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
-  assert.ok(ctx.includes("x".repeat(2500)));
-  assert.ok(!ctx.includes("x".repeat(2501)));
+  assert.ok(ctx.includes("x".repeat(2768)));
+  assert.ok(!ctx.includes("x".repeat(2769)));
 });
 
 test("PreCompact prints the pad as plain-text summary instructions", (t) => {

@@ -4,6 +4,7 @@ Run: python3 -m unittest discover -s proxy/tests"""
 import json
 import math
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -76,6 +77,22 @@ class OutcomeTests(unittest.TestCase):
         self.assertTrue(outcome.startswith("50 failed in 1.00s; FAILED tests/a.py::t0_"))
         self.assertTrue(outcome.endswith(" more"))
 
+    def test_vitest_errors_line_is_a_failure(self):
+        text = " Test Files  2 passed (2)\n      Tests  9 passed (9)\n     Errors  1 error\n"
+        self.assertEqual(run_outcome(text), ("Test Files 2 passed (2); Tests 9 passed (9); Errors 1 error", True, False))
+
+    def test_one_megabyte_lines_finish(self):
+        # A quadratic pass over any of these takes minutes; the limit only has to tell the two apart.
+        n = 1_000_000
+        start = time.monotonic()
+        for run in (" ", "\r", "=", "1", "0"):
+            self.assertIsNone(run_outcome(f"a{run * n}x"))
+            if run != "\r":
+                self.assertEqual(run_outcome(f"Tests: 1 {run * n}x total")[1:], (False, False))
+        many = "".join(f"ok p{k} 0.1s\n" for k in range(n // 14))
+        self.assertTrue(run_outcome(f"{many}FAIL\tz\t0.1s")[0].startswith("FAIL z 0.1s; ok p0 0.1s; "))
+        self.assertLess(time.monotonic() - start, 60)
+
     def test_setting(self):
         self.assertTrue(Settings.from_env({}).test_outcomes)
         self.assertFalse(Settings.from_env({"CONTEXT_TEST_OUTCOMES": "0"}).test_outcomes)
@@ -125,6 +142,19 @@ class TrimTests(Base):
                 self.assertEqual(r["t3"], mask_placeholder(passing()[1], True))  # the second trim ran
                 self.assertEqual(r["t0"], fail()[1] if whole else mask_placeholder(fail()[1], True))
                 self.assertEqual(self.thread().get("keep_test"), "t0" if whole else None)
+
+    def test_only_a_shell_test_command_is_kept(self):
+        for command, whole in (("cat old.log", False), ("grep -n pytest old.log", False), ("cd a && pytest -q", True)):
+            with self.subTest(command):
+                self.ctx = self.ctx.with_name(f"ctx-shell-{len(command)}")
+                calls = [fail(command, size=600), OK, OK]
+                self.assertEqual(results(self.view(calls))["t0"] == calls[0][1], whole)
+                self.assertEqual(self.thread().get("keep_test"), "t0" if whole else None)
+        # A log shown after the run does not hide the run that can still pass.
+        self.ctx = self.ctx.with_name("ctx-shell-both")
+        calls = [fail(), fail("cat old.log", n=2), OK, OK]
+        self.assertEqual(results(self.view(calls))["t0"], calls[0][1])
+        self.assertEqual(self.thread()["keep_test"], "t0")
 
     def test_short_superseded_failures_keep_only_their_outcome(self):
         # CONTEXT_KEEP_ERRORS alone would keep all three whole.

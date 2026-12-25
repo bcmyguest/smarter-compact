@@ -131,7 +131,8 @@ test("a pad stored without unproven takes the field and loses nothing", withHome
 
 test("the notes remind of unproven items only when the pad shows some", () => {
   for (const pad of ["goal: X", "unproven: free text", "## Objective\no", "## Unproven\n \n\n## Remaining plan\nstep",
-    `${"x".repeat(SCRATCHPAD_MAX_CHARS)}\n## Unproven\ncut off`]) {
+    `${"x".repeat(SCRATCHPAD_MAX_CHARS)}\n## Unproven\ncut off`,
+    "## Unproven\nnone\n\n## Remaining plan\nstep", "## Unproven\n None. \n", "## Unproven\n\x1c\x85\ufeff\xa0"]) {
     const shown = `<compact-scratchpad>\n${pad.slice(0, SCRATCHPAD_MAX_CHARS)}\n</compact-scratchpad>`;
     assert.equal(scratchpadBlock(pad), `${SCRATCHPAD_LABEL}\n${shown}`);
     assert.ok(recapRestartText(SID, pad).endsWith(shown));
@@ -140,6 +141,23 @@ test("the notes remind of unproven items only when the pad shows some", () => {
   assert.equal(scratchpadBlock(pad), `${SCRATCHPAD_LABEL}\n<compact-scratchpad>\n${pad}\n</compact-scratchpad>\n${REMINDER}`);
   assert.ok(recapRestartText(SID, pad).endsWith(`</compact-scratchpad>\n${REMINDER}`));
 });
+
+test("none with more text is an unproven item", () => {
+  for (const body of ["none of the checks ran", "none\nthe cause", "\ufeffa guess"]) {
+    assert.ok(scratchpadBlock(`## Unproven\n${body}`).endsWith(REMINDER), body);
+  }
+});
+
+test("a pad full in every section is accepted and shown whole", withHome(async (home) => {
+  const tool = contextStoreTools({}).find((t) => t.name === "smart_compact_scratchpad");
+  const keys = ["objective", "facts", "changes", "verification", "unproven", "dead_ends", "remaining_plan"];
+  const full = Object.fromEntries(keys.map((key) =>
+    [key, "x".repeat(Number(/at most (\d+) characters$/.exec(tool.inputSchema.properties[key].description)[1]))]));
+  await call(home, { command: "update", ...full });
+  const pad = readPad(home);
+  assert.equal(pad.length, SCRATCHPAD_MAX_CHARS);
+  assert.ok(scratchpadBlock(pad).includes(`\n${pad}\n</compact-scratchpad>`));
+}));
 
 test("the schema, the nudge and the recap instruction ask for unproven in the same words", () => {
   const tool = contextStoreTools({}).find((t) => t.name === "smart_compact_scratchpad");

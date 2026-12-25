@@ -49,7 +49,7 @@ The pad holds seven sections. All but `unproven` have the same names and order a
 | `dead_ends` | approaches that failed and why | 300 |
 | `remaining_plan` | the next steps | 350 |
 
-The file is the sections rendered as markdown: `## Objective`, `## Facts and decisions`, `## Changes`, `## Verification`, `## Unproven`, `## Dead ends`, `## Remaining plan`, in that order, empty sections omitted, sections separated by a blank line. The total cap stays 2,500 characters; the section caps sum to 2,650, so a pad full in every section meets the total cap first. An edit whose result would exceed a section cap or the total fails with the sizes and the caps, and leaves the file unchanged. Writes are atomic (temp file and rename). The file is `<store root>/scratchpad/<sid>.md` ([context store](context-store.md#location)).
+The file is the sections rendered as markdown: `## Objective`, `## Facts and decisions`, `## Changes`, `## Verification`, `## Unproven`, `## Dead ends`, `## Remaining plan`, in that order, empty sections omitted, sections separated by a blank line. The total cap is 2,768 characters: the section caps sum to 2,650, and the headings and blank lines add 118, so a pad full in every section fits. An edit whose result would exceed a section cap or the total fails with the sizes and the caps, and leaves the file unchanged. Writes are atomic (temp file and rename). The file is `<store root>/scratchpad/<sid>.md` ([context store](context-store.md#location)).
 
 Free text still works and old pads lose nothing. `create`'s `file_text` stores the text as given; a pad with no `## ` headings reads as the `facts` section — facts is the catch-all bucket — and an unknown heading keeps its line and its lines, filed under facts. The next `update` re-renders the whole pad under the section headings.
 
@@ -60,12 +60,12 @@ The trim note opens with the pad, ahead of the recall instructions (shown inline
 ```text
 Your scratchpad, kept across trims (possibly stale; update it if the goal, plan or a key fact changed):
 <compact-scratchpad>
-...pad text, at most 2,500 characters...
+...pad text, at most 2,768 characters...
 </compact-scratchpad>
 [smarter-compact: session ...] ...
 ```
 
-When the pad's `unproven` section has text, one sentence follows the block, here and in the [recap restart](context-management.md#recap-restart) note: "The pad lists unproven items: go back to each one before you say the task is done." `verification` is rewritten at each update; `unproven` is a separate field, so an update that omits it keeps the open doubts.
+When the pad's `unproven` section has text other than "none" (any case, optional full stop), one sentence follows the block, here and in the [recap restart](context-management.md#recap-restart) note: "The pad lists unproven items: go back to each one before you say the task is done." `verification` is rewritten at each update; `unproven` is a separate field, so an update that omits it keeps the open doubts.
 
 The pad file stays in place, so a later trim shows it again even if the agent never rewrites it. Each trim also saves a copy as `<sid>.<n>.md` (`n` the next free integer), which keeps a record of what each trim carried. An empty or missing pad adds no block. The trim's `events` row records `scratchpad_chars`, the characters of pad the note carried (`NULL` with the flag off; [events](context-store.md#events)). Without the proxy, the [hook-only tier](agents.md#hook-only-tier) returns the pad to the model after the agent's own compaction.
 
@@ -80,7 +80,7 @@ Terminal-Bench 2.1, Claude Code with Haiku 5.5, trim at 95,000, eight long tasks
 | Trims that carried a pad | 19 of 33 |
 | Trims with no nudge first (one step jumped past the threshold) | 7 of 33 |
 | Commands used | `create` only; never `view`, `str_replace` or `insert` |
-| Pad size | 315–3,670 characters before the 2,500 cap; median about 1,700 |
+| Pad size | 315–3,670 characters before the cap, 2,500 in those runs; median about 1,700 |
 | Steps from write to trim | 1–13, median 4 |
 
 No run so far shows a pass-rate gain from the pad's content: in the matched runs, trials passed with and without a pad in context. The run that made the scratchpad a default found the same pass rate at lower cost: [Terminal-Bench 2.1, scratchpad, RTK and native](context-research.md#terminal-bench-21-scratchpad-rtk-and-native-2026-11-07). Method and prior art: [context research](context-research.md#scratchpad-prior-art).

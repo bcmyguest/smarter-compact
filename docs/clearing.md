@@ -125,11 +125,11 @@ Test outcome: Exit code 1; 2 failed, 3 passed in 0.10s; FAILED tests/a.py::t2
 
 - The outcome holds the runner's own summary lines. A failed run adds the names of its failing tests.
 - It is at most 300 characters. `… N more` counts what is left out, and failures come before packages that passed.
-- Every part is copied from the output. A pass is never inferred.
+- Every part is copied from the output. A pass is never inferred. A vitest run with an `Errors  N errors` line failed, even when every test passed.
 - It reads pytest, unittest, go test, cargo test, jest, vitest, `node --test` and Maven. Any other output gets the plain placeholder.
 - It depends only on the result's text, so later requests render the same bytes.
 
-One failed run stays whole: the newest one whose command has not passed since. Two commands are the same when their text matches, spaces aside. Each trim decides this and records the call id (thread key `keep_test`), so nothing changes between trims. The run is cleared like any other when the view would not fit the trim target with it whole.
+One failed run stays whole: the newest one whose command has not passed since. Only the result of a shell command that runs tests (`pytest`, `npm test`, `go test` and the like) counts; a log shown by `cat` or `smart_compact_get` never does, because no later pass could release it. Two commands are the same when their text matches, spaces aside. Each trim decides this and records the call id (thread key `keep_test`), so nothing changes between trims. The run is cleared like any other when the view would not fit the trim target with it whole.
 
 `CONTEXT_KEEP_ERRORS` skips test runs while this is on, so older failed runs keep only their outcome. Like that setting, it applies on the Anthropic route and in the OpenCode 2 / Pi plugin.
 

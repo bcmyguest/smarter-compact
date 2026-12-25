@@ -29,7 +29,8 @@ UNPROVEN_PAD = ("## Verification\ngreen\n\n## Unproven\nthe import check: I gues
 REMINDER = "The pad lists unproven items: go back to each one before you say the task is done."
 # Pads whose shown text has no unproven item: free text, an old sectioned pad, a blank section, one past the cap.
 PLAIN_PADS = ("goal: X", "unproven: free text", PAD, "## Unproven\n \n\n## Remaining plan\nstep",
-              "x" * SCRATCHPAD_MAX_CHARS + "\n## Unproven\ncut off")
+              "x" * SCRATCHPAD_MAX_CHARS + "\n## Unproven\ncut off",
+              "## Unproven\nnone\n\n## Remaining plan\nstep", "## Unproven\n None. \n", "## Unproven\n\x1c\x85\ufeff\xa0")
 TEXTS_JS = """
 const m = await import(process.argv[1]);
 const [sid, pads] = JSON.parse(process.argv[2]);
@@ -102,6 +103,10 @@ class ScratchpadSectionTests(Base):
         shown = f"<compact-scratchpad>\n{UNPROVEN_PAD}\n</compact-scratchpad>\n{REMINDER}"
         self.assertEqual(scratchpad_block(UNPROVEN_PAD), f"{SCRATCHPAD_LABEL}\n{shown}")
         self.assertTrue(recap_restart_text(SID, UNPROVEN_PAD).endswith(shown))
+
+    def test_none_with_more_text_is_an_unproven_item(self):
+        for body in ("none of the checks ran", "none\nthe cause", "\ufeffa guess"):
+            self.assertTrue(scratchpad_block(f"## Unproven\n{body}").endswith(REMINDER), body)
 
     def test_the_reminder_stays_byte_identical_until_the_next_trim(self):
         msgs = ask(anth_history(4), 0)

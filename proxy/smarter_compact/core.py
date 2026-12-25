@@ -107,10 +107,13 @@ PROGRESS_MAX_FILES = 20
 PROGRESS_MAX_COMMANDS = 5
 PROGRESS_COMMAND_MAX_CHARS = 200
 # CONTEXT_SCRATCHPAD: the pad's cap (the MCP tool's too), and its tool name with any namespace separator.
-SCRATCHPAD_MAX_CHARS = 2500
+SCRATCHPAD_MAX_CHARS = 2768
 SCRATCHPAD_TOOL = "smart_compact_scratchpad"
 # Heads the pad in every trim note; the pad persists across trims, so it may predate recent work.
 SCRATCHPAD_LABEL = "Your scratchpad, kept across trims (possibly stale; update it if the goal, plan or a key fact changed):"
+# Whitespace of Python and JavaScript together, so both read the same pad section as blank.
+PAD_SPACE = ("\t\n\v\f\r\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+             "\u2028\u2029\u202f\u205f\u3000\ufeff")
 _SCRATCHPAD_TOOL_RE = re.compile(r"(?:^|[^a-z0-9])smart_compact_scratchpad$")
 # The seven section lines the nudge and the recap instruction both list (docs/scratchpad.md).
 SCRATCHPAD_SECTIONS = (
@@ -422,14 +425,14 @@ def scratchpad_available(names, data):
 
 
 def _has_unproven(pad):
-    """True when the pad's "## Unproven" section holds text."""
-    inside = False
+    """True when the pad's "## Unproven" section holds text other than "none"."""
+    inside, body = False, []
     for line in pad.split("\n"):
         if line.startswith("## "):
-            inside = line[3:].strip() == "Unproven"
-        elif inside and line.strip():
-            return True
-    return False
+            inside = line[3:].strip(PAD_SPACE) == "Unproven"
+        elif inside:
+            body.append(line)
+    return "\n".join(body).strip(PAD_SPACE).lower() not in ("", "none", "none.")
 
 
 def _pad_block(text):
@@ -644,13 +647,13 @@ def _failing_test(adapter, items, shown):
     still carries it whole, else None (CONTEXT_TEST_OUTCOMES)."""
     if not hasattr(adapter, "masked_results"):
         return None
-    commands = {cid: ledger_mod.shell_command(args) for x in items for cid, _, args in adapter.tool_calls(x)}
+    commands = {cid: ledger_mod.test_command(name, args) for x in items for cid, name, args in adapter.tool_calls(x)}
     passed = set()
     for j in range(len(items) - 1, -1, -1):
         for rid, (_, text) in reversed(list(adapter.tool_results(items[j]).items())):
-            run = run_outcome(text)
-            command = " ".join((commands.get(rid) or "").split())
-            if run and run[2] and command:
+            command = commands.get(rid)
+            run = run_outcome(text) if command else None  # no other result could be released by a later pass
+            if run and run[2]:
                 passed.add(command)
             if not run or not run[1] or command in passed:
                 continue

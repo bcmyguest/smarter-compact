@@ -13,7 +13,7 @@ import path from "node:path";
 import { withProxyEnvSecrets } from "./brand.mjs";
 import { embeddingEndpoint } from "./local-embedding.mjs";
 import {
-  LEDGER_HEAD, LEDGER_MAX, REUSE_PREFIX, coreId, effects, ledgerBlock, nudgeLine, reduceLog, runOutcome, shellCommand, walk,
+  LEDGER_HEAD, LEDGER_MAX, REUSE_PREFIX, coreId, effects, ledgerBlock, nudgeLine, reduceLog, runOutcome, strip, testCommand, walk,
 } from "./context-ledger.mjs";
 import { contextRoot, sanitizeSessionId } from "./context-store.mjs";
 import { blobRef, chain, dropSession, openSession, scheduleEmbedding, storeSettings } from "./session-db.mjs";
@@ -117,7 +117,9 @@ export const REUSE_RULES = "Don't repeat work: before reading a file or running 
 const TOOL_SEARCH = "ToolSearch";
 const CLAUDE_CODE_PREFIX = "mcp__smarter-compact__";
 // CONTEXT_SCRATCHPAD: the pad's cap and tool name; same as SCRATCHPAD_MAX_CHARS / SCRATCHPAD_TOOL in proxy core.py.
-export const SCRATCHPAD_MAX_CHARS = 2500;
+export const SCRATCHPAD_MAX_CHARS = 2768;
+// Whitespace of Python and JavaScript together, so both read the same pad section as blank; proxy PAD_SPACE.
+const PAD_SPACE = "\t\n\v\f\r\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
 const SCRATCHPAD_TOOL = "smart_compact_scratchpad";
 // Heads the pad in every trim note; same as SCRATCHPAD_LABEL in proxy core.py.
 export const SCRATCHPAD_LABEL = "Your scratchpad, kept across trims (possibly stale; update it if the goal, plan or a key fact changed):";
@@ -1338,14 +1340,14 @@ function logReduced(original, items, decisions, settings, store, skip = new Set(
 /** [message index, call id] of the newest failed test run whose command has not passed since, when the view (shown) still carries it whole, else null; proxy _failing_test. */
 function failingTest(items, shown) {
   const commands = new Map(items.flatMap((m) => parts(m).filter((p) => p?.type === "tool-call")
-    .map((p) => [p.id, isObject(p.input) ? shellCommand(p.input) : null])));
+    .map((p) => [p.id, testCommand(p.name, p.input)])));
   const passed = new Set();
   for (let j = items.length - 1; j >= 0; j--) {
     for (const p of parts(items[j]).filter((x) => x?.type === "tool-result").reverse()) {
       const text = resultText(p.result);
-      const run = runOutcome(text);
-      const command = (commands.get(p.id) || "").split(/\s+/).filter(Boolean).join(" ");
-      if (run?.[2] && command) passed.add(command);
+      const command = commands.get(p.id);
+      const run = command ? runOutcome(text) : null; // no other result could be released by a later pass
+      if (run?.[2]) passed.add(command);
       if (!run?.[1] || passed.has(command)) continue;
       const sent = shown.has(j) ? parts(shown.get(j)).find((x) => x?.type === "tool-result" && x.id === p.id) : null;
       const now = sent ? resultText(sent.result) : "";
@@ -1565,14 +1567,15 @@ export function scratchpadAvailable(names, messages) {
   });
 }
 
-/** True when the pad's "## Unproven" section holds text; proxy _has_unproven. */
+/** True when the pad's "## Unproven" section holds text other than "none"; proxy _has_unproven. */
 function hasUnproven(pad) {
   let inside = false;
+  const body = [];
   for (const line of pad.split("\n")) {
-    if (line.startsWith("## ")) inside = line.slice(3).trim() === "Unproven";
-    else if (inside && line.trim()) return true;
+    if (line.startsWith("## ")) inside = strip(line.slice(3), PAD_SPACE) === "Unproven";
+    else if (inside) body.push(line);
   }
-  return false;
+  return !["", "none", "none."].includes(strip(body.join("\n"), PAD_SPACE).toLowerCase());
 }
 
 /** The pad in its tags, capped at SCRATCHPAD_MAX_CHARS, then UNPROVEN_REMINDER when it applies; proxy _pad_block. */

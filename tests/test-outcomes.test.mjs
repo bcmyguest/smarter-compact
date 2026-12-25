@@ -59,6 +59,24 @@ test("a pass is never inferred, and the outcome stays under its cap", () => {
   assert.ok(outcome.length <= OUTCOME_MAX_CHARS && outcome.startsWith("50 failed in 1.00s; FAILED") && outcome.endsWith(" more"));
 });
 
+test("a vitest run with an Errors line failed", () => {
+  assert.deepEqual(runOutcome(" Test Files  2 passed (2)\n      Tests  9 passed (9)\n     Errors  1 error\n"),
+    ["Test Files 2 passed (2); Tests 9 passed (9); Errors 1 error", true, false]);
+});
+
+test("one-megabyte lines finish", () => {
+  // A quadratic pass over any of these takes minutes; the limit only has to tell the two apart.
+  const n = 1_000_000;
+  const start = performance.now();
+  for (const run of [" ", "\r", "=", "1", "0"]) {
+    assert.equal(runOutcome(`a${run.repeat(n)}x`), null);
+    if (run !== "\r") assert.deepEqual(runOutcome(`Tests: 1 ${run.repeat(n)}x total`).slice(1), [false, false]);
+  }
+  const many = Array.from({ length: Math.floor(n / 14) }, (_, k) => `ok p${k} 0.1s\n`).join("");
+  assert.ok(runOutcome(`${many}FAIL\tz\t0.1s`)[0].startsWith("FAIL z 0.1s; ok p0 0.1s; "));
+  assert.ok(performance.now() - start < 60_000);
+});
+
 test("a cleared test run keeps its outcome and its blob; 0 restores the old placeholder", withHome(async (home) => {
   assert.equal(trimSettings({}, os.tmpdir()).testOutcomes, true);
   const calls = [passing(), OK, OK];
@@ -92,6 +110,21 @@ for (const [command, whole] of [["pytest -q tests/b.py", true], ["pytest  -q", f
     assert.equal(threadOf(home).keep_test, whole ? "p0" : undefined);
   }));
 }
+
+test("only a shell test command's failure is kept", withHome(async () => {
+  for (const [command, whole] of [["cat old.log", false], ["grep -n pytest old.log", false], ["cd a && pytest -q", true]]) {
+    await withHome(async (home) => {
+      const calls = [fail(1, 600, command), OK, OK];
+      assert.equal(resultsOf(await run(home, calls)).p0 === calls[0][1], whole, command);
+      assert.equal(threadOf(home).keep_test, whole ? "p0" : undefined);
+    })();
+  }
+  await withHome(async (home) => { // a log shown after the run does not hide the run that can still pass
+    const calls = [fail(), fail(2, 2500, "cat old.log"), OK, OK];
+    assert.equal(resultsOf(await run(home, calls)).p0, calls[0][1]);
+    assert.equal(threadOf(home).keep_test, "p0");
+  })();
+}));
 
 test("short superseded failures keep only their outcome", withHome(async (home) => {
   const calls = [fail(1, 600), fail(2, 600), fail(3, 600), OK, OK];
