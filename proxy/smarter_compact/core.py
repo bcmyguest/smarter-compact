@@ -143,6 +143,14 @@ _CLIENT_TEXT_RE = re.compile(
     r"Base directory for this skill: |Tool loaded\.(?:\n\[id:[^\]\n]+\])*\Z|<teammate-message teammate_id=|"
     r"<(?:task-notification|local-command-[a-z]+|bash-(?:stdout|stderr|exit-code)|user-prompt-submit-hook|environment_context"
     r"|turn_aborted)>")
+# Tool results that hold words the user typed: a rejection with a reason, and the answers a question tool returns.
+_REJECT_REASON_RE = re.compile(
+    r"The user doesn't want to proceed with this tool use\.[^\n]* the user said:\n"
+    r"|Permission for this tool use was denied\.[^\n]* The user said:\n")
+_ANSWER_RE = re.compile(
+    r"Your questions have been answered: |The user (?:answered|responded): |The user wants to clarify these questions"
+    r"|User has answered your questions: ")
+_QUESTION_TOOLS = ("AskUserQuestion", "question")
 # CONTEXT_RECAP_RESTART: what a note must hold when it replaces the turns, and when to write it.
 RECAP_DETAIL = ("For anything unfinished, give the file path, the line number and the exact lines that matter; for each "
                 "finished item, one short line. Never paste long output.")
@@ -541,6 +549,10 @@ def restart_said(adapter, items, sid, names=None, shown=(), gone=None):
     """The restart note's list of the user's messages in items, but for the ones at the `shown` indices (ledger.said);
     gone: _forgotten."""
     names, texts, dropped = names or _LEGACY_NAMES, [], 0
+    # Tool output could imitate these words, so they are counted, not quoted.
+    tools = adapter.tool_names(items)
+    results = sum(bool(_REJECT_REASON_RE.match(text) or tools.get(rid) in _QUESTION_TOOLS and _ANSWER_RE.match(text))
+                  for j, x in enumerate(items) if j not in shown for rid, (_, text) in adapter.tool_results(x).items())
     for j, x in enumerate(items):
         if j in shown or not adapter.is_first_user(x):
             continue
@@ -562,7 +574,9 @@ def restart_said(adapter, items, sid, names=None, shown=(), gone=None):
         if own:
             texts.append("\n".join(own))
         dropped += lost
-    return ledger_mod.said(texts, f'{names["search"]}(session_id="{sid}", query="<words from the line>", role="user")', dropped)
+    role = "all" if results else "user"
+    search = f'{names["search"]}(session_id="{sid}", query="<words from the line>", role="{role}")'
+    return ledger_mod.said(texts, search, dropped + results)
 
 
 def _nudged(adapter, items, at, text):

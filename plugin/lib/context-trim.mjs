@@ -131,6 +131,12 @@ const CLIENT_TEXT_RE = new RegExp("^(?:(?:Stop|TeammateIdle|TaskCreated|TaskComp
   + "|Base directory for this skill: |Tool loaded\\.(?:\\n\\[id:[^\\]\\n]+\\])*$|<teammate-message teammate_id="
   + "|<(?:task-notification|local-command-[a-z]+|bash-(?:stdout|stderr|exit-code)|user-prompt-submit-hook|environment_context"
   + "|turn_aborted)>)");
+/** Tool results that hold words the user typed: a rejection with a reason, and a question tool's answers; proxy _REJECT_REASON_RE, _ANSWER_RE. */
+const REJECT_REASON_RE = new RegExp("^(?:The user doesn't want to proceed with this tool use\\.[^\\n]* the user said:\\n"
+  + "|Permission for this tool use was denied\\.[^\\n]* The user said:\\n)");
+const ANSWER_RE = new RegExp("^(?:Your questions have been answered: |The user (?:answered|responded): |The user wants to clarify these questions"
+  + "|User has answered your questions: )");
+const QUESTION_TOOLS = new Set(["AskUserQuestion", "question"]);
 /** What a note must hold when it replaces the turns, and when to write it; proxy RECAP_DETAIL, RECAP_SAME_STEP. */
 const RECAP_DETAIL = "For anything unfinished, give the file path, the line number and the exact lines that matter; for each "
   + "finished item, one short line. Never paste long output.";
@@ -1719,8 +1725,12 @@ export function restartSaid(items, sid, names = LEGACY_RECALL_NAMES, shown = new
     .map((p) => (typeof p?.text === "string" ? typed(redacted("user", "text", null, p.text, gone)) : [`[${p?.type ?? "part"}]`, false]))
     .filter(([text]) => !CLIENT_TEXT_RE.test(text)));
   const texts = read.map((own) => own.map(([text]) => text).filter(Boolean).join("\n")).filter(Boolean);
-  return said(texts, `${names.search}(session_id="${sid}", query="<words from the line>", role="user")`,
-    read.filter((own) => own.some(([, lost]) => lost)).length);
+  // Tool output could imitate these words, so they are counted, not quoted.
+  const tools = new Map(items.flatMap(parts).filter((p) => p?.type === "tool-call").map((p) => [p.id, p.name]));
+  const results = items.filter((_, j) => !shown.has(j)).flatMap(parts).filter((p) => p?.type === "tool-result")
+    .filter((p) => REJECT_REASON_RE.test(resultText(p.result)) || (QUESTION_TOOLS.has(tools.get(p.id)) && ANSWER_RE.test(resultText(p.result)))).length;
+  return said(texts, `${names.search}(session_id="${sid}", query="<words from the line>", role="${results ? "all" : "user"}")`,
+    read.filter((own) => own.some(([, lost]) => lost)).length + results);
 }
 
 /** The message with note appended: a text part on a user message, after a tool message's last text result; else null. */

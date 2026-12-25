@@ -49,6 +49,12 @@ const m = await import(process.argv[1]);
 const items = JSON.parse(process.argv[2]).map((t) => ({ role: "user", content: [{ type: "text", text: t }] }));
 console.log(JSON.stringify(items.map((x) => m.restartSaid([x], "sess-1"))));
 """
+RESULT_SAID_JS = """
+const m = await import(process.argv[1]);
+console.log(JSON.stringify(JSON.parse(process.argv[2]).map(([name, value]) => m.restartSaid([
+  { role: "assistant", content: [{ type: "tool-call", id: "c1", name, input: {} }] },
+  { role: "tool", content: [{ type: "tool-result", id: "c1", name, result: { type: "text", value } }] }], "sess-1"))));
+"""
 FORGET_JS = """
 const m = await import(process.argv[1]);
 m.forgetText(process.argv[2], process.argv[3]);
@@ -104,6 +110,18 @@ CLIENT_TEXTS = [
     ("[SCHEDULED TASK - AUTOMATED FIRING OF A CONFIGURED PROMPT]\nx", []), ("[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]\nx", []),
     ("<local-command-stdout>x</local-command-stdout>", []), ("<bash-stdout>x</bash-stdout>", []),
     ("<bash-input>make</bash-input>", ["\u2039bash-input>make\u2039/bash-input>"]),
+]
+# (tool, its result, whether it holds words the user typed): Claude Code 2.1.229 to 2.1.353, OpenCode 2.2.5.
+REJECTED = "The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file)."
+TYPED_RESULTS = [
+    ("Edit", f"The user doesn't want to proceed with this tool use. {REJECTED} To tell you how to proceed, the user said:\n{RULE}", True),
+    ("Bash", f"Permission for this tool use was denied. {REJECTED} The user said:\n{RULE}", True),
+    ("Edit", f"The user doesn't want to proceed with this tool use. {REJECTED} STOP what you are doing and wait.", False),
+    ("AskUserQuestion", f'Your questions have been answered: "Which?"="{RULE}". You can now continue with these answers in mind.', True),
+    ("AskUserQuestion", f'The user answered: "Which?"="{RULE}". Read the answers carefully', True),
+    ("AskUserQuestion", f"The user responded: {RULE}", True), ("AskUserQuestion", "The user did not answer the questions.", False),
+    ("question", f'User has answered your questions: "Which?"="{RULE}". You can now continue', True),
+    ("Bash", f"The user answered: {RULE}", False), ("Bash", f"log\nTo tell you how to proceed, the user said:\n{RULE}", False),
 ]
 # Lists of user messages: short, over the budget, with forged markers, and too many to show.
 SAID = [[], [RULE], [RULE, "x" * 5000, "short"], ["😀é" * 900, "b" * 700, "c" * 900, RULE],
@@ -518,6 +536,25 @@ class RecapRestartTests(Base):
                 got = restart_said(adapter_for("anthropic_messages"), [{"role": "user", "content": content}], SID)
                 self.assertEqual(got.split("\n")[1:], said_lines(want), text)
                 self.assertNotIn("Do X", got)
+
+    def test_words_typed_into_a_tool_result_are_counted_not_quoted(self):
+        # The search must look at tool rows too, or it would miss them.
+        want = f'(Messages left out: 1. Full text: smart_compact_search(session_id="{SID}", query="<words from the line>", role="all"))'
+        for tool, text, typed in TYPED_RESULTS:
+            call = {"name": tool, "arguments": "{}"}
+            for shape, items in {
+                "anthropic_messages": [{"role": "assistant", "content": [{"type": "tool_use", "id": "c1", "name": tool, "input": {}}]},
+                                       {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c1", "content": text}]}],
+                "acompletion": [{"role": "assistant", "tool_calls": [{"id": "c1", "type": "function", "function": call}]},
+                                {"role": "tool", "tool_call_id": "c1", "content": text}],
+                "aresponses": [{"type": "function_call", "call_id": "c1", **call},
+                               {"type": "function_call_output", "call_id": "c1", "output": text}]}.items():
+                self.assertEqual(restart_said(adapter_for(shape), items, SID), f"{SAID_HEAD}\n{want}" if typed else "", (shape, text))
+                self.assertEqual(restart_said(adapter_for(shape), items, SID, shown={1}), "")
+        if shutil.which("node"):
+            out = subprocess.run(["node", "--input-type=module", "-e", RESULT_SAID_JS, (LIB / "context-trim.mjs").as_uri(),
+                                  json.dumps(TYPED_RESULTS)], capture_output=True, check=True, encoding="utf-8").stdout
+            self.assertEqual(json.loads(out), [f"{SAID_HEAD}\n{want}" if typed else "" for *_, typed in TYPED_RESULTS])
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_the_plugin_reads_client_texts_the_same_way(self):
