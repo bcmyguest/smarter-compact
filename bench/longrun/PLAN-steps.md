@@ -24,3 +24,9 @@ Every session counts. One run; the text is not tuned on these tasks afterwards.
 ## Result
 
 `steps` cost $0.198 a session, with 127 requests, and fixed 280 of 298. The text stays (below $0.215, 4 tickets fewer than `lean`). It does not reach native: $0.198 is above $0.186.
+
+## Rerun on the version to be released (written before it ran)
+
+The sessions above ran before the sub-agent fix. The same eight tasks (arm `release`) and the 12 recall sessions, seeds 48 to 50 (arm `steps2+restart`),
+run once more on the merged code. These numbers replace the earlier ones for "this version" in the docs, whether better or worse. Every session counts;
+the earlier rows stay in results.tsv.
