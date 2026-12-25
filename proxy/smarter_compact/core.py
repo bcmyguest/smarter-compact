@@ -29,6 +29,7 @@ from .adapters import (
     UnsupportedCallType,
     _compact_json,
     _json_args,
+    _log_result_text,
     _plain_text,
     adapter_for,
     strip_reminders,
@@ -539,10 +540,16 @@ def _redacted_args(name, args, given, gone):
 
 def restart_pointers(adapter, items, sid, names=None, gone=None):
     """The restart note's list of files and test results, from the tool calls in items (ledger.pointers); gone: _forgotten."""
-    names, steps = names or _LEGACY_NAMES, _ledger_steps(adapter, items)
-    if gone:
-        given = {rid: value for x in items for rid, value in adapter.call_inputs(x).items()}
-        steps = [(j, rid, name, _redacted_args(name, args, given.get(rid), gone), *rest) for j, rid, name, args, *rest in steps]
+    names, given, flags, steps = names or _LEGACY_NAMES, {}, {}, []
+    for x in items:
+        given.update(adapter.call_inputs(x))
+        flags.update({rid: flag for rid, (flag, _) in adapter.tool_results(x).items()})
+    for j, rid, name, args, text, is_error in _ledger_steps(adapter, items):
+        if gone:
+            args = _redacted_args(name, args, given.get(rid), gone)
+            row = ("tool", "tool_result", name, _log_result_text(text))
+            text = text if (clean := _redacted(row, gone)) == row[3] else clean
+        steps.append((j, rid, name, args, text, is_error, flags[rid]))
     return ledger_mod.pointers(steps, f'{names["search"]}(session_id="{sid}", query="<words from the line>", role="all", context=1)')
 
 

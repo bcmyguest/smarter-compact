@@ -168,8 +168,8 @@ CHAINS = [
     ("for f in a b; do cat a.py; done", []),
     ("cat <<'E' | head\ncat a.py\nE", []),
     ("sed -i s/a/b/ a.py && sed -n '1,2p' a.py", ["a.py: lines 1-2"]),
-    ("sed -n '1,2p' a.py; sed -i s/a/b/ a.py", ["a.py: lines 1-2 (edited since)"]),
-    ("cd /w && cat a.py && echo x > a.py", ["/w/a.py: whole (edited since)"]),
+    ("sed -n '1,2p' a.py; sed -i s/a/b/ a.py", ["a.py: lines 1-2 (may have been edited since)"]),
+    ("cd /w && cat a.py && echo x > a.py", ["/w/a.py: whole (may have been edited since)"]),
     ("exit 0; cat a.py", []),
     ("grep -q X f && sed -n 1,80p a.py; echo done", []),
     ("test -f a.py && cat a.py || true", []),
@@ -192,27 +192,33 @@ CUT_READS = [
 ]
 # (command, output, the test line it leaves).
 TEST_LINES = [
-    ("cd /w && npm test 2>&1 | tail -5", "2 passed in 1s", "passed: npm test | tail -5"),
-    ("A=1 pytest -q a.py 2>/dev/null | grep -v x | head", "1 failed in 1s", "failed: A=1 pytest -q a.py | grep -v x | head"),
-    ("pytest a.py; pytest b.py 2>&1 | tail -1", "1 passed in 1s", "result unclear, one result for 2 runs: pytest a.py; pytest b.py | tail -1"),
-    ("pytest a.py; pytest b.py", "1 passed in 1s", "passed, one result for 2 runs: pytest a.py; pytest b.py"),
-    ("for n in 1 2; do pytest t$n.py; done", "1 passed in 1s", "passed, one result for several runs: pytest t$n.py"),
-    ('cd "$PKG" && pytest -q', "5 passed in 1s", "passed: pytest -q (directory unknown)"),
-    ("(cd a && pytest -q 2>&1)", "5 passed in 1s", "passed: pytest -q (directory unknown)"),
-    ("(cd a && pytest -q) 2>&1 | tail -1", "5 passed in 1s", "passed: pytest -q | tail -1 (directory unknown)"),
-    # A filter can hide the failures: passed needs a summary that would show them.
-    ("npm test 2>&1 | grep '^# pass'", "# pass 57", "result unclear: npm test | grep '^# pass'"),
-    ("npm test 2>&1 | grep -E '^# (pass|fail)'", "# pass 57\n# fail 0", "passed: npm test | grep -E '^# (pass|fail)'"),
-    ("npm test | tail -3", "# pass 57\n# fail 3", "failed: npm test | tail -3"),
-    ("go test ./... | grep ok", "ok  \tx/a\t0.1s", "result unclear: go test ./... | grep ok"),
-    ("go test ./...", "ok  \tx/a\t0.1s", "passed: go test ./..."),
-    ("cargo test | grep result", "test result: ok. 3 passed; 0 failed; 0 ignored", "passed: cargo test | grep result"),
-    ("python3 -m unittest 2>&1 | tail -3", "Ran 3 tests in 0.1s\n\nOK", "passed: python3 -m unittest | tail -3"),
-    ("npx jest | grep Tests:", "Tests:       3 passed, 3 total", "result unclear: npx jest | grep Tests:"),
-    ("npx jest | tail -4", "Test Suites: 1 passed, 1 total\nTests:       3 passed, 3 total", "passed: npx jest | tail -4"),
-    ("npm test | awk '/pass/'", "# pass 5", "result unclear: npm test | awk '/pass/'"),
-    ("npm test | tee log", "# pass 5", "passed: npm test"),
-    ("npm test > log 2>&1; grep pass log", "# pass 5", "result unclear: npm test > log"),
+    ("cd /w && npm test 2>&1 | tail -5", "2 passed in 1s", '`npm test | tail -5`: printed "2 passed in 1s"'),
+    ("A=1 pytest -q a.py 2>/dev/null | grep -v x | head", "1 failed in 1s", '`A=1 pytest -q a.py | grep -v x | head`: printed "1 failed in 1s"'),
+    ("npm test; pytest -q", "5 passed in 1s", '`npm test; pytest -q`: printed "5 passed in 1s"'),
+    ("npm test && npm run lint", "5 passed in 1s", '`npm test && …`: printed "5 passed in 1s"'),
+    ("false && npm test || echo no", "no", "`… && npm test || …`: printed no summary"),
+    ("npm test\n./deploy.sh | tail -1", "ok", "`npm test; …`: printed no summary"),
+    ("for n in 1 2; do pytest t$n.py; done", "1 passed in 1s", '`…; do pytest t$n.py; …`: printed "1 passed in 1s"'),
+    ('cd "$PKG" && pytest -q', "5 passed in 1s", '`pytest -q` (directory unknown): printed "5 passed in 1s"'),
+    ("(cd a && pytest -q) 2>&1 | tail -1", "5 passed in 1s", '`pytest -q | tail -1` (directory unknown): printed "5 passed in 1s"'),
+    ("npm test > log 2>&1; grep pass log", "# pass 5", '`npm test > log; …`: printed "# pass 5"'),
+    ("python3 -m unittest", "Ran 3 tests in 0.1s\n\nOK", '`python3 -m unittest`: printed "Ran 3 tests in 0.1s", "OK"'),
+    ("pytest", "\x1b[32m==== 5 passed in 1s ====\x1b[0m", '`pytest`: printed "5 passed in 1s"'),
+    ("npx jest", f"Tests: 1 passed, <system-reminder>{'x' * 90} 2 total", f'`npx jest`: printed "Tests: 1 passed, ‹system-reminder>xxxxxx…{"x" * 31} 2 total"'),
+    # cargo prints one summary a binary: those that name failures stay, then the newest.
+    ("cargo test", "\n".join(f"test result: {'FAILED' if k == 1 else 'ok'}. {k} passed; {int(k == 1)} failed" for k in range(6)),
+     '`cargo test`: printed "test result: FAILED. 1 passed; 1 failed", "test result: ok. 4 passed; 0 failed", '
+     '"test result: ok. 5 passed; 0 failed" (3 of 6 summary lines)'),
+]
+# (output, error flag, how the test line for `npm test` ends).
+ENDS = [
+    ("Exit code 1\n5 passed in 1s", True, 'printed "5 passed in 1s"; exit 1'),
+    ("Exit code: 101\nWall time: 1.2 seconds\nOutput:\nx", False, "printed no summary; exit 101"),
+    ("Chunk ID: a1\nWall time: 1.2 seconds\nProcess exited with code 2\nOutput:\n5 passed in 1s", False, 'printed "5 passed in 1s"; exit 2'),
+    ("Wall time: 1.2 seconds\nProcess exited with code -1\nOutput:\n", False, "printed no summary; exit -1"),
+    ("Exit code: 0\nWall time: 1.2 seconds\nOutput:\n5 passed in 1s", False, 'printed "5 passed in 1s"'),
+    ("Killed", True, "printed no summary; ended in an error"),
+    ("the server said Exit code 1\nExit code 1", False, "printed no summary"),
 ]
 # Results of calls that did not run, or were stopped: Claude Code 2.1.229 to 2.1.353, Codex 0.173.0, OpenCode 2.2.5.
 REFUSED = [
@@ -230,45 +236,28 @@ REFUSED = [
     "[Tool call skipped: the turn ended]", "[Request interrupted by user for tool use]",
     "exec command rejected by user", "patch rejected by user", "aborted by user after 2.0s", "Permission denied: bash",
 ]
-# (command, output, the note's lines) for commands that ended in an error.
-FAILED = [
-    ("pytest a.py", "Killed", ["Latest test results:", "- failed: pytest a.py"]),
-    ("npm test", "Exit code 1\n5 passed in 1s", ["Latest test results:", "- failed: npm test"]),
-    ("mkdir x && cp a.py /w/b.py", "mkdir: cannot create directory", []),
-    ("echo x > /w/a.py", "Read-only file system", []),
-    ("cd /w && sed -i s/a/b/ a.py && npm test", "Exit code 1\n1 failed in 1s",
-     ["Files written:", "- /w/a.py", "Latest test results:", "- failed: npm test"]),
-    ("cd /w && sed -i s/a/b/ a.py && npm test", "Exit code 2\nsed: can't read a.py", ["Latest test results:", "- result unclear: npm test"]),
-    ("sed -i s/a/b/ /w/a.py; npm test", "1 failed in 1s", ["Latest test results:", "- failed: npm test"]),
-    ("sed -i s/a/b/ /w/a.py && npm test && cp a /w/b", "1 passed in 1s\ncp: cannot stat a",
-     ["Files written:", "- /w/a.py", "Latest test results:", "- result unclear, files may have been edited since: npm test"]),
-    ("cat old.log && sed -i s/a/b/ /w/a.py && npm test", "1 failed in 1s", ["Latest test results:", "- failed: npm test"]),
-    ("pytest a.py && sed -i s/a/b/ /w/a.py && pytest b.py", "1 failed in 1s",
-     ["Latest test results:", "- failed, one result for 2 runs: pytest a.py; pytest b.py"]),
-    ("npm test && npm run lint", "Exit code 1\n5 passed in 1s", ["Latest test results:", "- result unclear: npm test"]),
-]
-# (call after a read of /w/a.py and a passing npm test, the mark both then carry: certain, possible or none). Only certain writes are listed.
+# (call after a read of /w/a.py and a passing npm test, the mark both then carry).
 EDITED, MAYBE = "edited since", "may have been edited since"
+SED = {"command": "sed -i s/a/b/ /w/a.py; pytest"}
 LATER = [
     (("Edit", {"file_path": "/w/a.py"}, "ok"), EDITED),
     (("Edit", {"file_path": "/w/a.py"}, "no match", True), ""),
-    (("Bash", {"command": "cd /w && sed -i s/a/b/ a.py && pytest"}, "1 failed in 1s", True), EDITED),
-    (("Bash", {"command": "cd /w && sed -i s/a/b/ a.py && pytest"}, "Killed", True), MAYBE),
-    (("Bash", {"command": "sed -i s/a/b/ /w/a.py; pytest"}, "1 failed in 1s", True), MAYBE),
-    (("Bash", {"command": "cat > /w/a.py <<'E'\nx = 1\nE\npytest"}, "1 failed in 1s", True), MAYBE),
-    (("Bash", {"command": "echo x > /w/a.py && false"}, "Exit code 1", True), MAYBE),
-    (("Bash", {"command": "sed -i s/a/b/ /w/a.py; pytest"}, "aborted by user after 2.0s", True), MAYBE),
-    (("Bash", {"command": "sed -i s/a/b/ /w/a.py; pytest"}, "[Request interrupted by user for tool use]", True), MAYBE),
-    (("Bash", {"command": "sed -i s/a/b/ /w/a.py; pytest"}, "exec command rejected by user", True), ""),
-    (("Bash", {"command": "sed -i s/a/b/ /w/a.py; pytest"}, "Permission to use Bash has been denied.", True), ""),
+    (("edit", {"filePath": "/w/a.py"}, "Could not find oldString in /w/a.py."), ""),
+    (("apply_patch", {"input": "*** Begin Patch\n*** Update File: /w/a.py\n*** End Patch"}, "Exit code: 0\nOutput:\nSuccess"), EDITED),
+    (("apply_patch", {"input": "*** Begin Patch\n*** Update File: /w/a.py\n*** End Patch"}, "apply_patch verification failed: x"), ""),
+    (("apply_patch", {"input": "*** Begin Patch\n*** Update File: /w/a.py\n*** End Patch"}, "Exit code: 1\nOutput:\nx"), ""),
+    (("Bash", {"command": "cd /w && sed -i s/a/b/ a.py && pytest"}, "1 failed in 1s", True), MAYBE),
+    (("Bash", {"command": "false && sed -i s/a/b/ /w/a.py"}, ""), MAYBE),
+    (("Bash", {"command": "cat > /w/a.py <<'E'\nx = 1\nE\npytest"}, "1 passed in 1s"), MAYBE),
+    (("Bash", SED, "aborted by user after 2.0s", True), MAYBE),
+    (("Bash", SED, "[Request interrupted by user for tool use]", True), MAYBE),
+    (("Bash", SED, "exec command rejected by user", True), ""),
+    (("Bash", SED, "Permission to use Bash has been denied.", True), ""),
 ]
-# (command, output, is_error, the test line) for writes after the run in the same command.
-AFTER_RUN = [
-    ("npm test; sed -i s/a/b/ /w/a.py", "5 passed in 1s", False, "passed, files edited since: npm test"),
-    ("npm test; sed -i s/a/b/ /w/a.py; false", "5 passed in 1s", True, "result unclear, files may have been edited since: npm test"),
-    ("sed -i s/a/b/ /w/a.py; npm test", "1 failed in 1s", True, "failed: npm test"),
-    ("npm test | tee /w/log", "5 passed in 1s", False, "passed: npm test"),
-]
+# (command, whether its test line says that files may have been edited since).
+AFTER_RUN = [("npm test; sed -i s/a/b/ /w/a.py", True), ("sed -i s/a/b/ /w/a.py; npm test", False), ("npm test | tee /w/log", False),
+             ("npm test > /w/log 2>&1; tail /w/log", False),
+             ("pytest a.py && sed -i s/a/b/ /w/a.py && pytest b.py", True)]
 # Commands whose results, in this order, may not replace each other.
 APART = [("pytest -q", "1 failed, 3 passed in 1s"), ('cd "$PKG" && pytest -q', "5 passed in 1s")]
 
@@ -311,7 +300,7 @@ def worked(msgs, calls):
 
 def listed(calls):
     """The pointer list for (name, input, result) or (name, input, result, is_error) calls, and its steps."""
-    steps = [[k, f"r{k}", c[0], c[1], c[2], len(c) > 3 and c[3]] for k, c in enumerate(calls)]
+    steps = [[k, f"r{k}", c[0], c[1], c[2], len(c) > 3 and c[3], len(c) > 3 and c[3]] for k, c in enumerate(calls)]
     return pointers(steps, "find()"), steps
 
 
@@ -493,12 +482,12 @@ class RecapRestartTests(Base):
         _, view = self.restarted(WORK)
         note = view[0]["content"][0]["text"]
         self.assertIn("Files written:\n- /w/src/b.py\n- /w/src/a.py\n"
-                      "Latest test results:\n- failed, files edited since: npm test\n"
-                      "- passed, files edited since: python3 -m pytest -q tests/test_a.py | tail -3\n"
+                      "Latest test results:\n- `npm test`: printed \"1 failed in 0.20s\"; files edited since\n"
+                      "- `python3 -m pytest -q tests/test_a.py | tail -3`: printed \"4 passed in 0.10s\"; files edited since\n"
                       "Files read:\n- README.md: whole\n- /w/src/a.py: lines 40-60 (edited since)\n", note)
         # Commands and paths are in assistant rows, which the search skips by default.
         self.assertIn(f'(session_id="{SID}", query="<words from the line>", role="all", context=1)', note)
-        for output in ("SECRET-OUTPUT", "in 0.10s", "line 41 of the file"):
+        for output in ("SECRET-OUTPUT", "line 41 of the file"):
             self.assertNotIn(output, note)
 
     def test_later_work_leaves_the_restart_note_unchanged(self):
@@ -684,7 +673,7 @@ class RecapRestartTests(Base):
                                    check=True, capture_output=True)
                 sent = json.dumps(send([*msgs, answer("b")])[key], ensure_ascii=False)
                 self.assertIn("the password is [forgotten] ok", sent, shape)
-                self.assertIn("passed: npm test '[forgotten]'", sent, shape)
+                self.assertIn("- `npm test '[forgotten]'`: printed ", sent, shape)
                 self.assertNotIn("9 ok", sent, shape)
                 self.assertNotIn("pw ", sent, shape)
                 msgs = [*msgs, answer("c" * 14000)]
@@ -757,18 +746,16 @@ class RecapRestartTests(Base):
         self.assertEqual(many.count("older not listed)"), 3)
 
     def test_a_test_line_reports_the_latest_real_run(self):
-        text, _ = listed([bash("npm test", "2 failed in 1s"), bash("npm test", "2 passed in 1s"),
-                          bash("pytest a.py", "Killed", True), bash("pytest b.py", "..."),
+        text, _ = listed([bash("npm test", "2 failed in 1s"), bash("npm test", "2 passed in 1s"), bash("pytest b.py", "..."),
                           bash("cat > n.md <<'E'\nrun pytest c.py\nE"), ("Edit", {"file_path": "/w/no.py"}, "no match", True)])
         self.assertEqual(text.count("npm test"), 1)
-        self.assertIn("- passed, files edited since: npm test", text)
-        self.assertIn("- failed, files edited since: pytest a.py", text)
-        self.assertIn("- result unclear, files edited since: pytest b.py", text)
+        self.assertIn('- `npm test`: printed "2 passed in 1s"; files may have been edited since', text)
+        self.assertIn("- `pytest b.py`: printed no summary; files may have been edited since", text)
         self.assertNotIn("c.py", text)
         self.assertNotIn("/w/no.py", text)  # the edit failed
         self.assertEqual(listed([bash("ls", "x")])[0], "")
         long, _ = listed([bash(f"echo {'x' * 300}; pytest d.py; echo {'y' * 300}", "1 passed in 1s")])
-        self.assertTrue(long.endswith("\n- passed: pytest d.py"), long)
+        self.assertTrue(long.endswith('\n- `…; pytest d.py; …`: printed "1 passed in 1s"'), long)
 
     def test_reads_in_compound_commands_are_listed(self):
         for command, want in CHAINS:
@@ -781,27 +768,40 @@ class RecapRestartTests(Base):
         for call, want in CUT_READS:
             self.assertTrue(listed([call])[0].endswith(f"Files read:\n- {want}"), (call, listed([call])[0]))
 
-    def test_a_write_that_may_have_run_marks_older_results(self):
+    def test_a_later_write_marks_older_results(self):
         for call, mark in LATER:
-            text, _ = listed([*OLDER, call])
-            self.assertIn(f"- /w/a.py: lines 40-60{mark and f' ({mark})'}", text.split("\n"), call)
-            self.assertIn(f"- passed{mark and f', files {mark}'}: npm test", text.split("\n"), call)
-            self.assertEqual("Files written" in text, mark == EDITED, call)
-        self.assertIn("lines 40-60 (edited since)", listed([*OLDER, LATER[4][0], LATER[0][0], LATER[4][0]])[0])
-        self.assertNotIn("edited since", listed([LATER[8][0], *OLDER])[0])
-        for command, out, error, want in AFTER_RUN:
-            self.assertIn(f"- {want}", listed([bash(command, out, error)])[0].split("\n"), command)
+            lines = listed([*OLDER, call])[0].split("\n")
+            self.assertIn(f"- /w/a.py: lines 40-60{mark and f' ({mark})'}", lines, call)
+            self.assertIn(f'- `npm test`: printed "5 passed in 1s"{mark and f"; files {mark}"}', lines, call)
+            self.assertEqual("Files written:" in lines, mark == EDITED, call)
+            self.assertEqual("Files named in shell writes (may not have run):" in lines, mark == MAYBE, call)
+        self.assertNotIn("edited since", listed([("Bash", SED, "x"), OLDER[0]])[0])
+        for command, late in AFTER_RUN:
+            self.assertEqual("; files may have been edited since" in listed([bash(command, "5 passed in 1s")])[0], late, command)
+
+    def test_shell_writes_are_a_short_list_of_their_own(self):
+        text, _ = listed([("Write", {"file_path": "/w/a.py"}, "ok"), *(bash(f"echo x > /w/{k}.txt", "x") for k in range(9))])
+        self.assertTrue(text.endswith("Files written:\n- /w/a.py\nFiles named in shell writes (may not have run):\n"
+                                      + "".join(f"- /w/{k}.txt\n" for k in range(8, 3, -1)) + "- (4 older not listed)"), text)
 
     def test_a_call_that_did_not_run_leaves_nothing(self):
         for text in REFUSED:
+            # A stopped call may have written before it stopped.
+            stopped = text.startswith(("The user doesn't want to take this action", "[Request interrupted", "aborted by"))
             for error in (True, False):  # Chat and Responses have no error flag
                 self.assertEqual(listed([("Edit", {"file_path": "/w/a.py"}, text, error), ("Read", {"file_path": "/w/a.py"}, text, error),
-                                         bash("npm test", text, error), bash("cd /w && sed -i s/a/b/ a.py && npm test", text, error)])[0],
-                                 "", text)
+                                         bash("npm test", text, error)])[0], "", text)
+                self.assertEqual(listed([bash("cd /w && sed -i s/a/b/ a.py && npm test", text, error)])[0].split("\n")[1:],
+                                 ["Files named in shell writes (may not have run):", "- /w/a.py"] if stopped else [], text)
 
-    def test_a_failed_command_lists_only_what_ran(self):
-        for command, out, want in FAILED:
-            self.assertEqual(listed([bash(command, out, True)])[0].split("\n")[1:], want, (command, out))
+    def test_a_test_line_quotes_the_recorded_exit(self):
+        for out, error, want in ENDS:
+            self.assertTrue(listed([bash("npm test", out, error)])[0].endswith(f"\n- `npm test`: {want}"), out)
+
+    def test_odd_whitespace_alone_is_no_command(self):
+        for space in ("\xa0", "\f", "\v", "\u2003", "\x1c", "\x85"):
+            text, _ = listed([bash(f"{space}; cd /w && {space} && npm test; {space}", "5 passed in 1s")])
+            self.assertIn("npm test", text)
 
     def test_a_test_line_drops_the_cd_and_names_the_filter(self):
         for command, out, want in TEST_LINES:
@@ -809,13 +809,13 @@ class RecapRestartTests(Base):
         for calls in (APART, APART[::-1]):
             text, _ = listed([bash(*c) for c in calls])
             self.assertEqual(set(text.split("results:\n")[1].split("\n")),
-                             {"- failed: pytest -q", "- passed: pytest -q (directory unknown)"})
+                             {'- `pytest -q`: printed "1 failed, 3 passed in 1s"', '- `pytest -q` (directory unknown): printed "5 passed in 1s"'})
         text, _ = listed([bash(f"cd /{d} && npm test | tail -{k}", "1 passed in 1s") for k, d in enumerate("aab", 1)])
-        self.assertTrue(text.endswith("results:\n- passed: npm test | tail -3 (in /b)\n- passed: npm test | tail -2 (in /a)"), text)
+        self.assertTrue(text.endswith('results:\n- `npm test | tail -3` (in /b): printed "1 passed in 1s"\n- `npm test | tail -2` (in /a): printed "1 passed in 1s"'), text)
 
     def test_a_write_under_an_unknown_directory_is_marked(self):
         text, _ = listed([bash('cd "$D" && echo x > out.txt'), bash('cd "$D" && echo x > /w/b.txt')])
-        self.assertTrue(text.endswith("Files written:\n- /w/b.txt\n- out.txt (directory unknown)"), text)
+        self.assertTrue(text.endswith("(may not have run):\n- /w/b.txt\n- out.txt (directory unknown)"), text)
 
     def test_a_long_run_of_spaces_in_a_test_command_is_quick(self):
         start = time.monotonic()
@@ -850,10 +850,11 @@ class RecapRestartTests(Base):
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_the_plugin_lists_the_same_pointers(self):
         cases = [listed(c) for c in (WORK, [], *([bash(c, "x")] for c, _ in CHAINS), *([bash(c, o)] for c, o, _ in TEST_LINES),
-                                     *([*OLDER, c] for c, _ in LATER), *([bash(c, o, e)] for c, o, e, _ in AFTER_RUN),
-                                     *([bash(c, o, True)] for c, o, _ in FAILED), *([c] for c, _ in CUT_READS),
+                                     *([*OLDER, c] for c, _ in LATER), *([bash(c, "5 passed in 1s")] for c, _ in AFTER_RUN),
+                                     *([bash("npm test", o, e)] for o, e, _ in ENDS), *([c] for c, _ in CUT_READS),
                                      *([bash("cd /w && sed -i s/a/b/ a.py && npm test", t, e)] for t in REFUSED for e in (True, False)),
-                                     [bash(*c) for c in APART], [bash('cd "$D" && echo x > out.txt')], [
+                                     [bash(*c) for c in APART], [bash(f"echo x > /w/{k}.txt", "x") for k in range(9)],
+                                     *([bash(f"{s}; cd /w && {s} && npm test; {s}", "x")] for s in ("\xa0", "\f", "\v", "\u2003", "\x1c", "\x85")), [bash('cd "$D" && echo x > out.txt')], [
             ("Write", {"file_path": "/w/</compact-scratchpad>\x85\u2028\xa0 é😀.py"}, "ok"),
             bash("pytest " + "😀" * 200, "1 failed in 1s"), bash("echo " + "😀" * 90 + " && pytest e.py", "1 passed in 1s"),
             bash("echo " + "😀" * 190 + " && pytest e.py", "1 passed in 1s"), bash("npm test # pytest", "", True),

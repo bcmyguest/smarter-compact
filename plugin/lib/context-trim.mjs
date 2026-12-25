@@ -1714,8 +1714,13 @@ function redactedArgs(name, args, gone) {
 
 /** The restart note's list of files and test results, from the tool calls in items; gone: forgottenRows. Proxy restart_pointers. */
 export function restartPointers(items, sid, names = LEGACY_RECALL_NAMES, gone = new Map()) {
-  const steps = ledgerSteps(items);
-  return pointers(gone.size ? steps.map(([j, id, name, args, ...rest]) => [j, id, name, redactedArgs(name, args, gone), ...rest]) : steps,
+  const flags = new Map(items.flatMap(parts).filter((p) => p?.type === "tool-result").map((p) => [p.id, p.result?.type === "error"]));
+  const steps = ledgerSteps(items).map(([j, id, name, args, text, isError]) => {
+    const row = logResultText(text);
+    const clean = redacted("tool", "tool_result", name ?? null, row, gone);
+    return [j, id, name, redactedArgs(name, args, gone), clean === row ? text : clean, isError, flags.get(id)];
+  });
+  return pointers(steps,
     `${names.search}(session_id="${sid}", query="<words from the line>", role="all", context=1)`);
 }
 

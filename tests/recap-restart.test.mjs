@@ -301,7 +301,7 @@ test("a forgotten string stays out of every restart note", withHome(async (home)
     if (n === 1) forgetText(ctx(home), secret);
     const note = (await run(home, [...msgs, textMsg("assistant", "b")], at))[0].content[0].text;
     assert.ok(note.includes("- the password is [forgotten] ok\n"), note);
-    assert.ok(note.includes("- passed: npm test '[forgotten]'"), note);
+    assert.ok(note.includes("- `npm test '[forgotten]'`: printed "), note);
     assert.ok(!note.includes("pw "), note);
     msgs = [...msgs, textMsg("assistant", "c".repeat(14000))];
   }
@@ -316,10 +316,10 @@ test("the restart note lists files and test results, unchanged by later work", w
   assert.equal(events(home, "recap_restart").length, 1);
   const note = view[0].content[0].text;
   assert.ok(note.includes("Files written:\n- /w/src/b.py\n- /w/src/a.py\n"
-    + `Latest test results:\n- failed, files edited since: npm test\n- passed, files edited since: python3 -m pytest -q tests/test_a.py | tail -3\n`
+    + `Latest test results:\n- \`npm test\`: printed "1 failed in 0.20s"; files edited since\n- \`python3 -m pytest -q tests/test_a.py | tail -3\`: printed "4 passed in 0.10s"; files edited since\n`
     + "Files read:\n- README.md: whole\n- /w/src/a.py: lines 40-60 (edited since)\n"), note);
   assert.ok(note.includes('query="<words from the line>", role="all", context=1)'));
-  for (const output of ["SECRET-OUTPUT", "in 0.10s", "line 41 of the file"]) assert.ok(!note.includes(output));
+  for (const output of ["SECRET-OUTPUT", "line 41 of the file"]) assert.ok(!note.includes(output));
   for (const call of [["edit", { filePath: "/w/new.py" }, "updated"], ["bash", { command: "npm test" }, "9 passed in 1s"]]) {
     msgs = worked(msgs, [call]);
     const again = await run(home, msgs, { CONTEXT_TRIM_AT_TOKENS: "5000" });
@@ -328,13 +328,14 @@ test("the restart note lists files and test results, unchanged by later work", w
   }
 }));
 
-test("a write that may have run marks older reads and test results", () => {
+test("a shell write marks older reads and test results", () => {
   const list = (call) => pointers([["Read", { file_path: "/w/a.py" }, "x", false], ["Bash", { command: "npm test" }, "5 passed in 1s", false], call]
-    .map(([name, args, out, isError], k) => [k, `r${k}`, name, args, out, isError]), "find()");
+    .map(([name, args, out, flag], k) => [k, `r${k}`, name, args, out, flag, flag]), "find()");
   for (const command of ["sed -i s/a/b/ /w/a.py; pytest", "cat > /w/a.py <<'E'\nx\nE\npytest"]) {
     const text = list(["Bash", { command }, "1 failed in 1s", true]);
-    assert.ok(!text.includes("Files written"), text);
-    assert.ok(text.includes("- passed, files may have been edited since: npm test\n"), text);
+    assert.ok(text.includes("Files named in shell writes (may not have run):\n- /w/a.py\n"), text);
+    assert.ok(!text.includes("Files written:"), text);
+    assert.ok(text.includes('- `npm test`: printed "5 passed in 1s"; files may have been edited since\n'), text);
     assert.ok(text.endsWith("- /w/a.py: whole (may have been edited since)"), text);
     assert.ok(!list(["Bash", { command }, "exec command rejected by user", true]).includes("edited since"));
   }
