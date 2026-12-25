@@ -361,7 +361,11 @@ class RecapRestartTests(Base):
             shown = text.count("\n- ")
             self.assertLessEqual(len(text), SAID_MAX_CHARS)
             if shown < len(texts):
-                self.assertIn(f"Later messages not shown: {len(texts) - shown}. Full text: find()", text)
+                # The gap sits where the messages are missing: the oldest above it, the newest below.
+                old, new = text.split(f"\n(Messages left out here: {len(texts) - shown}. Full text: find())\n")
+                self.assertLessEqual(abs(old.count("\n- ") - new.count("\n- ") - 1), 1)
+                self.assertIn(f"\n- {texts[0][:20]}", old)
+                self.assertIn(f"- {texts[-1][:20]}", new.split("\n")[-2])
             self.assertNotRegex(text, r"</?[a-z]|\[smarter-compact")
         self.assertIn(f"\n- {RULE}\n", said(SAID[2], "find()"))
         self.assertIn("xx […] xx", said(SAID[2], "find()"))

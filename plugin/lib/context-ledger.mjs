@@ -834,12 +834,14 @@ function recorded(steps) {
   return { written, reads, runs: [...runs.values()] };
 }
 
-/** The restart note's list of the user's messages, oldest first, at most SAID_MAX_CHARS; "" for none (ledger.said). */
+/** The restart note's list of the user's messages, oldest first, at most SAID_MAX_CHARS, the middle left out over that; "" for none (ledger.said). */
 export function said(texts, search) {
   const lines = texts.map(inert);
   if (!lines.length) return "";
-  const foot = (hidden) => `([…] marks a cut.${hidden ? ` Later messages not shown: ${hidden}.` : ""} Full text: ${search})`;
-  let room = SAID_MAX_CHARS - cpLen(SAID_HEAD) - 1 - cpLen(foot(lines.length));
+  const mark = "([…] marks a cut.";
+  const find = `Full text: ${search})`;
+  const gap = (hidden) => `(Messages left out here: ${hidden}. ${find}`;
+  let room = SAID_MAX_CHARS - cpLen(SAID_HEAD) - 1 - cpLen(gap(lines.length)) - 1 - cpLen(mark) - 1;
   let left = room - 3 * lines.length;
   let limit = null;
   for (const [k, size] of lines.map(cpLen).sort((a, b) => a - b).entries()) {
@@ -847,14 +849,17 @@ export function said(texts, search) {
     if (size > share) { limit = Math.max(share, SAID_MIN_CHARS); break; }
     left -= size;
   }
-  const out = [SAID_HEAD];
-  for (const text of lines) {
-    const line = `- ${limit === null ? text : cut(text, limit, " […] ")}`;
+  if (limit === null) return [SAID_HEAD, ...lines.map((line) => `- ${line}`)].join("\n");
+  const shown = lines.map((line) => `- ${cut(line, limit, " […] ")}`);
+  const [old, recent] = [[], []];
+  for (let k = 0; k < shown.length; k++) {
+    const line = k % 2 ? shown[old.length] : shown.at(-1 - recent.length);
     if (cpLen(line) + 1 > room) break;
-    out.push(line);
+    (k % 2 ? old : recent).push(line);
     room -= cpLen(line) + 1;
   }
-  return (limit === null ? out : [...out, foot(lines.length + 1 - out.length)]).join("\n");
+  const hidden = shown.length - old.length - recent.length;
+  return [SAID_HEAD, ...old, ...(hidden ? [gap(hidden)] : []), ...recent.reverse(), hidden ? `${mark})` : `${mark} ${find}`].join("\n");
 }
 
 /** The restart note's pointer list for steps (walk's), at most POINTERS_MAX_CHARS; "" when it lists nothing (ledger.pointers). */

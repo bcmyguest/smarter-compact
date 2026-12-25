@@ -620,15 +620,13 @@ def _recorded(steps):
 
 def said(texts, search):
     """The restart note's list of the user's messages, oldest first, at most SAID_MAX_CHARS; "" for none. Over that, the
-    longest are cut first, then the newest left out, so a later restart still lists what an earlier one did."""
+    longest are cut first, then the middle ones left out: the newest corrections and the oldest rules stay."""
     lines = [_inert(t) for t in texts]
     if not lines:
         return ""
-
-    def foot(hidden):
-        return f"([…] marks a cut.{f' Later messages not shown: {hidden}.' if hidden else ''} Full text: {search})"
-
-    room = SAID_MAX_CHARS - len(SAID_HEAD) - 1 - len(foot(len(lines)))
+    mark, find = "([…] marks a cut.", f"Full text: {search})"
+    gap = f"(Messages left out here: {{}}. {find}"
+    room = SAID_MAX_CHARS - len(SAID_HEAD) - 1 - len(gap.format(len(lines))) - 1 - len(mark) - 1
     left, limit = room - 3 * len(lines), None
     for k, size in enumerate(sorted(len(line) for line in lines)):
         share = left // (len(lines) - k)
@@ -636,14 +634,19 @@ def said(texts, search):
             limit = max(share, SAID_MIN_CHARS)
             break
         left -= size
-    out = [SAID_HEAD]
-    for line in lines:
-        line = f"- {line if limit is None else _cut(line, limit, ' […] ')}"
+    if limit is None:
+        return "\n".join([SAID_HEAD, *(f"- {line}" for line in lines)])
+    lines = [f"- {_cut(line, limit, ' […] ')}" for line in lines]
+    old, new = [], []
+    for k in range(len(lines)):
+        line = lines[len(old)] if k % 2 else lines[-1 - len(new)]
         if len(line) + 1 > room:
             break
-        out.append(line)
+        (old if k % 2 else new).append(line)
         room -= len(line) + 1
-    return "\n".join(out if limit is None else [*out, foot(len(lines) + 1 - len(out))])
+    hidden = len(lines) - len(old) - len(new)
+    middle, foot = ([gap.format(hidden)], f"{mark})") if hidden else ([], f"{mark} {find}")
+    return "\n".join([SAID_HEAD, *old, *middle, *new[::-1], foot])
 
 
 def pointers(steps, search):
