@@ -64,6 +64,9 @@ const SCRATCHPAD_HEADINGS = {
 // One section's default cap on a written value; the caps sum to 2,350 and the headings and blank lines (104) fit inside the rest of SCRATCHPAD_MAX_CHARS.
 const SCRATCHPAD_SECTION_MAX = { objective: 300, facts: 600, changes: 400, verification: 400, dead_ends: 300, remaining_plan: 350 };
 const SCRATCHPAD_SECTION_SUM = Object.values(SCRATCHPAD_SECTION_MAX).reduce((a, b) => a + b);
+// A section's closing tag, or </parameter>, then only whitespace up to a section's opening tag or the end of the text.
+const SCRATCHPAD_SEAM = ((names) => new RegExp(`</(?:(${names})|parameter)>\\s*(?:<(?:(${names})|parameter name="(${names})")>|$)`, "g"))(
+  SCRATCHPAD_SECTIONS.join("|"));
 // What each section holds; the tool schema and the nudge teach the same list.
 const SCRATCHPAD_GLOSS = {
   objective: "the goal and how it is checked",
@@ -845,6 +848,42 @@ function renderPad(sections) {
     .join("\n\n");
 }
 
+/** One field's text as [section, text] pieces, cut where the open section closes and a different one opens; a closing tag that ends the text goes. */
+function splitField(key, text) {
+  const pieces = [];
+  let open = key;
+  let from = 0;
+  for (const m of text.matchAll(SCRATCHPAD_SEAM)) {
+    const opened = m[2] ?? m[3];
+    if ((m[1] ?? open) !== open || opened === open) continue;
+    if (!opened && !pieces.length && text[m.index - 1] === " ") continue; // a sentence that ends by naming the tag
+    pieces.push([open, text.slice(from, m.index)]);
+    open = opened;
+    from = m.index + m[0].length;
+  }
+  if (open) pieces.push([open, text.slice(from)]);
+  return pieces;
+}
+
+/** args with each section a field ran on into (</facts><changes>…) as its own field, and those sections' names. A section also given as a field keeps that text first; different text goes after it. */
+function separateSections(args) {
+  const fields = { ...args };
+  const moved = [];
+  for (const key of SCRATCHPAD_SECTIONS) {
+    if (typeof args[key] !== "string") continue;
+    const [own, ...rest] = splitField(key, args[key]);
+    fields[key] = own[1];
+    moved.push(...rest);
+  }
+  for (const [key, text] of moved) {
+    const body = text.trim();
+    const given = fields[key];
+    if (given === undefined) fields[key] = body;
+    else if (typeof given === "string" && body && body !== given.trim()) fields[key] = `${given.trim()}\n${body}`.trim();
+  }
+  return { fields, separated: SCRATCHPAD_SECTIONS.filter((key) => moved.some(([name]) => name === key)) };
+}
+
 /** The section fields an argument set carries, each trimmed and within its cap (caps null: none); an omitted key is absent, "" clears. */
 function sectionUpdates(args, command, caps) {
   const out = {};
@@ -873,6 +912,7 @@ function scratchpad(args, env) {
   } catch {
     // no pad yet
   }
+  const { fields, separated } = separateSections(args);
   const string = (key) => {
     if (typeof args[key] !== "string") throw new Error(`${command} needs ${key} (a string)`);
     return args[key];
@@ -882,13 +922,13 @@ function scratchpad(args, env) {
     const lines = text ? text.split("\n").map((line, i) => `${String(i + 1).padStart(6)}\t${line}`).join("\n") : "";
     return { session_id: sid, chars: text.length, max_chars: max, text: lines };
   } else if (command === "create") {
-    const given = sectionUpdates(args, command, sectionCaps(max));
+    const given = sectionUpdates(fields, command, sectionCaps(max));
     if (Object.keys(given).length && typeof args.file_text === "string") {
       throw new Error("create takes file_text or section fields, not both");
     }
     next = Object.keys(given).length ? renderPad(given) : string("file_text");
   } else if (command === "update") {
-    const given = sectionUpdates(args, command, sectionCaps(max));
+    const given = sectionUpdates(fields, command, sectionCaps(max));
     if (!Object.keys(given).length) throw new Error(`update needs at least one of ${SCRATCHPAD_SECTIONS.join(", ")}`);
     next = renderPad({ ...parsePad(text), ...given });
   } else if (command === "str_replace") {
@@ -912,7 +952,8 @@ function scratchpad(args, env) {
   fs.writeFileSync(temporary, next, { mode: 0o600 });
   fs.renameSync(temporary, file);
   recordToolCall(contextRoot(env), { tool: SCRATCHPAD_MCP_TOOL.name, command, chars: next.length });
-  return { session_id: sid, command, chars: next.length, max_chars: max };
+  const note = `One field held several sections; saved ${separated.join(", ")} separately. Pass each section as its own field.`;
+  return { session_id: sid, command, chars: next.length, max_chars: max, ...(separated.length && ["create", "update"].includes(command) ? { note } : {}) };
 }
 
 /** The one line smart_compact_get prepends when the file a stored read came from is no longer what it was. */
