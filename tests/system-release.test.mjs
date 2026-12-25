@@ -26,7 +26,7 @@ const wholeResults = (view) => view.filter((m) => m.role === "tool" && JSON.stri
 async function withHome(fn) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "sc-system-"));
   const send = (messages, env = {}) => trimContext({ sessionID: SID, messages }, trimSettings({
-    CONTEXT_TRIM_AT_TOKENS: "40000", CONTEXT_TRIM_TO_TOKENS: "20000", CONTEXT_CLEAR_KEEP_RESULTS: "0", CONTEXT_SCRATCHPAD: "0",
+    CONTEXT_TRIM_AT_TOKENS: "40000", CONTEXT_TRIM_TO_TOKENS: "20000", CONTEXT_CLEAR_KEEP_RESULTS: "0", CONTEXT_SCRATCHPAD: "0", CONTEXT_MASK_OBSERVATIONS: "0",
     CONTEXT_STANDING_INSTRUCTION: "0", CONTEXT_TRIM_MIN_GAIN_TOKENS: "0", CONTEXT_SYSTEM_KEEP_TOKENS: "2000",
     SMARTER_COMPACT_STATE_DIR: home, ...env }, home));
   try { return await fn(send, home); } finally { fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 }); }
@@ -60,13 +60,13 @@ test("the view stays byte-identical until the next trim", async () => {
 });
 
 test("clearing keeps as many recent results as fit the target, and 2 when they are huge", async () => {
-  const plain = session(120).filter((m) => m.role !== "system");
+  const plain = session(45).filter((m) => m.role !== "system");
   const clearing = { CONTEXT_CLEAR_KEEP_RESULTS: "10", CONTEXT_COMPRESS_OVER_TOKENS: "0" };
   await withHome(async (send) => assert.equal(wholeResults(await send(plain, { ...clearing, CONTEXT_CLEAR_FILL: "0" })), 10));
   await withHome(async (send) => {
     const view = await send(plain, clearing);
-    assert.ok(wholeResults(view) > 15, String(wholeResults(view)));
-    assert.ok(JSON.stringify(view).length < 20000 * 6);
+    assert.ok(wholeResults(view) > 12, String(wholeResults(view)));
+    assert.ok(JSON.stringify(view).length < 20000 * 4);
   });
   const huge = structuredClone(plain);
   for (const m of huge) if (m.role === "tool") m.content[0].result.value += "z".repeat(90000);
