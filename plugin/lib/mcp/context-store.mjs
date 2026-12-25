@@ -52,21 +52,22 @@ const STATUS_MAX_HOURS = 24 * 30;
 // CONTEXT_SCRATCHPAD: the pad's cap; the proxy injects at most this much (SCRATCHPAD_MAX_CHARS in core.py).
 export const SCRATCHPAD_MAX_CHARS = 2500;
 const SCRATCHPAD_COMMANDS = ["view", "update", "create", "str_replace", "insert"];
-// The pad's six sections, in render order; the same section names ai-collab's session pad writes (lib/pad.ts).
-export const SCRATCHPAD_SECTIONS = ["objective", "facts", "changes", "verification", "dead_ends", "remaining_plan"];
+// The pad's seven sections, in render order; all but unproven are the names ai-collab's session pad writes (lib/pad.ts).
+export const SCRATCHPAD_SECTIONS = ["objective", "facts", "changes", "verification", "unproven", "dead_ends", "remaining_plan"];
 // The heading each section carries in the pad file; the shared rendering words with ai-collab's pad.
 const SCRATCHPAD_HEADINGS = {
   objective: "Objective", facts: "Facts and decisions", changes: "Changes",
-  verification: "Verification", dead_ends: "Dead ends", remaining_plan: "Remaining plan",
+  verification: "Verification", unproven: "Unproven", dead_ends: "Dead ends", remaining_plan: "Remaining plan",
 };
-// One section's cap on a written value; the caps sum to 2,350 and the six headings fit inside the rest of the total.
-const SCRATCHPAD_SECTION_MAX = { objective: 300, facts: 600, changes: 400, verification: 400, dead_ends: 300, remaining_plan: 350 };
+// One section's cap on a written value; the caps sum to 2,650, so a pad full in every section meets the total cap first.
+const SCRATCHPAD_SECTION_MAX = { objective: 300, facts: 600, changes: 400, verification: 400, unproven: 300, dead_ends: 300, remaining_plan: 350 };
 // What each section holds; the tool schema and the nudge teach the same list.
 const SCRATCHPAD_GLOSS = {
   objective: "the goal and how it is checked",
   facts: "facts you would otherwise re-discover (paths, commands, values) and decisions and why",
   changes: "files you wrote (paths) and what each holds",
   verification: "what you ran and what passed or failed",
+  unproven: "what is not proven yet and why: checks you wrote or guessed yourself, causes not found, assumptions; remove an item only when it is proven, and go back to every item before you report the task done",
   dead_ends: "approaches that failed and why",
   remaining_plan: "your next steps",
 };
@@ -222,10 +223,10 @@ export const SCRATCHPAD_MCP_TOOL = {
   name: "smart_compact_scratchpad",
   title: "Task scratchpad that survives context trims",
   description:
-    "A small per-session notes file for your own task state, in six sections: "
+    "A small per-session notes file for your own task state, in seven sections: "
     + SCRATCHPAD_SECTIONS.map((key) => `${key} (${SCRATCHPAD_GLOSS[key]})`).join(", ")
     + "; no logs, code or command output. It persists across context trims and every trim note shows it: write it "
-    + "once, then update it when the goal, plan or a key fact changes. update sets every section you pass (an "
+    + "once, then update it when the goal, plan, a key fact or an unproven item changes. update sets every section you pass (an "
     + "omitted one keeps its value, an empty string clears it); create replaces the whole pad with file_text or "
     + "with the sections you pass; view returns numbered lines; str_replace needs old_str to occur exactly once; "
     + "insert adds insert_text after line insert_line (0 = top). At most "
@@ -804,7 +805,7 @@ function forget(args, env) {
   };
 }
 
-/** The pad file's text split into the six sections; free text and unknown headings read as facts, so nothing is lost. */
+/** The pad file's text split into the seven sections; free text and unknown headings read as facts, so nothing is lost. */
 function parsePad(text) {
   const bodies = Object.fromEntries(SCRATCHPAD_SECTIONS.map((key) => [key, []]));
   let key = "facts"; // text before the first heading is free text, which reads as the facts section

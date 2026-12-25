@@ -3,13 +3,16 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { SCRATCHPAD_MAX_CHARS } from "../plugin/lib/context-trim.mjs";
+import {
+  recallToolNames, recapInstruction, recapRestartText, SCRATCHPAD_LABEL, SCRATCHPAD_MAX_CHARS, scratchpadBlock, scratchpadNudge,
+} from "../plugin/lib/context-trim.mjs";
 import { callContextStoreTool, contextStoreTools } from "../plugin/lib/mcp/context-store.mjs";
 import { rmHome } from "./rm-home.mjs";
 
 // The six-section scratchpad on the MCP tool: update, create, migration; free-text cases stay in tests/scratchpad.test.mjs.
 
 const SID = "sess-1";
+const REMINDER = "The pad lists unproven items: go back to each one before you say the task is done.";
 const padEnv = (home) => ({ HOME: home, SMARTER_COMPACT_STATE_DIR: home, CONTEXT_SCRATCHPAD: "1" });
 const call = (home, args) => callContextStoreTool("smart_compact_scratchpad", { session_id: SID, ...args }, { env: padEnv(home) });
 const padFile = (home) => path.join(home, "context", "scratchpad", `${SID}.md`);
@@ -104,5 +107,47 @@ test("the schema offers update and the six section fields", () => {
   for (const key of ["objective", "facts", "changes", "verification", "dead_ends", "remaining_plan"]) {
     assert.equal(tool.inputSchema.properties[key].type, "string", key);
   }
-  assert.match(tool.description, /six sections/);
+  assert.match(tool.description, /seven sections/);
+});
+
+test("an update that omits unproven keeps it, and an empty string clears it", withHome(async (home) => {
+  await call(home, { command: "update", verification: "suite green", unproven: "the import check: I guessed its input" });
+  await call(home, { command: "update", verification: "all green", remaining_plan: "report" });
+  assert.equal(readPad(home), "## Verification\nall green\n\n## Unproven\nthe import check: I guessed its input\n\n## Remaining plan\nreport");
+  assert.ok(scratchpadBlock(readPad(home)).endsWith(`</compact-scratchpad>\n${REMINDER}`));
+  await call(home, { command: "update", unproven: "" });
+  assert.equal(readPad(home), "## Verification\nall green\n\n## Remaining plan\nreport");
+  assert.ok(!scratchpadBlock(readPad(home)).includes(REMINDER));
+}));
+
+test("a pad stored without unproven takes the field and loses nothing", withHome(async (home) => {
+  const old = "## Objective\ngoal\n\n## Verification\ngreen\n\n## Dead ends\nyaml";
+  writePad(home, old);
+  await call(home, { command: "update", objective: "goal" });
+  assert.equal(readPad(home), old);
+  await call(home, { command: "update", unproven: "the cause: not found" });
+  assert.equal(readPad(home), "## Objective\ngoal\n\n## Verification\ngreen\n\n## Unproven\nthe cause: not found\n\n## Dead ends\nyaml");
+}));
+
+test("the notes remind of unproven items only when the pad shows some", () => {
+  for (const pad of ["goal: X", "unproven: free text", "## Objective\no", "## Unproven\n \n\n## Remaining plan\nstep",
+    `${"x".repeat(SCRATCHPAD_MAX_CHARS)}\n## Unproven\ncut off`]) {
+    const shown = `<compact-scratchpad>\n${pad.slice(0, SCRATCHPAD_MAX_CHARS)}\n</compact-scratchpad>`;
+    assert.equal(scratchpadBlock(pad), `${SCRATCHPAD_LABEL}\n${shown}`);
+    assert.ok(recapRestartText(SID, pad).endsWith(shown));
+  }
+  const pad = "## Unproven\na guess";
+  assert.equal(scratchpadBlock(pad), `${SCRATCHPAD_LABEL}\n<compact-scratchpad>\n${pad}\n</compact-scratchpad>\n${REMINDER}`);
+  assert.ok(recapRestartText(SID, pad).endsWith(`</compact-scratchpad>\n${REMINDER}`));
+});
+
+test("the schema, the nudge and the recap instruction ask for unproven in the same words", () => {
+  const tool = contextStoreTools({}).find((t) => t.name === "smart_compact_scratchpad");
+  const names = recallToolNames([{ name: "smart_compact_scratchpad" }]);
+  const gloss = tool.inputSchema.properties.unproven.description.replace(/; at most \d+ characters$/, "");
+  assert.match(gloss, /^unproven: what is not proven yet and why/);
+  for (const text of [scratchpadNudge(SID, names), recapInstruction(SID, names)]) {
+    assert.ok(text.includes("unproven=..."));
+    assert.ok(text.includes(`- ${gloss}\n`));
+  }
 });

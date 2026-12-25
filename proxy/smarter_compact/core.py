@@ -111,15 +111,19 @@ SCRATCHPAD_TOOL = "smart_compact_scratchpad"
 # Heads the pad in every trim note; the pad persists across trims, so it may predate recent work.
 SCRATCHPAD_LABEL = "Your scratchpad, kept across trims (possibly stale; update it if the goal, plan or a key fact changed):"
 _SCRATCHPAD_TOOL_RE = re.compile(r"(?:^|[^a-z0-9])smart_compact_scratchpad$")
-# The six section lines the nudge and the recap instruction both list (docs/scratchpad.md).
+# The seven section lines the nudge and the recap instruction both list (docs/scratchpad.md).
 SCRATCHPAD_SECTIONS = (
     "- objective: the goal and how it is checked\n"
     "- facts: facts you would otherwise re-discover (paths, commands, values) and decisions and why\n"
     "- changes: files you wrote (paths) and what each holds\n"
     "- verification: what you ran and what passed or failed\n"
+    "- unproven: what is not proven yet and why: checks you wrote or guessed yourself, causes not found, assumptions; "
+    "remove an item only when it is proven, and go back to every item before you report the task done\n"
     "- dead_ends: approaches that failed and why\n"
     "- remaining_plan: your next steps\n"
 )
+# Follows the pad in a trim or restart note when its unproven section has text.
+UNPROVEN_REMINDER = "The pad lists unproven items: go back to each one before you say the task is done."
 # CONTEXT_RECAP_RESTART: heads the restart note; the pad is the whole recap of what left the context.
 RESTART_LABEL = ("Your context restarted from your scratchpad: the task, this pad and the newest turn are all "
                  "that is in view. Earlier turns are stored, not summarized:")
@@ -392,12 +396,12 @@ def scratchpad_nudge(sid, names):
         f"<compact-scratchpad-nudge>Your context will be trimmed soon: older turns will be removed. Save your "
         f"notes, then keep working: this is automatic, not a stopping point. The user is not waiting for an update. "
         f"Write them with {names['scratchpad']}(session_id=\"{sid}\", command=\"update\", objective=..., facts=..., "
-        f"changes=..., verification=..., dead_ends=..., remaining_plan=...){load}: each field is optional and an "
+        f"changes=..., verification=..., unproven=..., dead_ends=..., remaining_plan=...){load}: each field is optional and an "
         f"omitted one keeps its value, at most {SCRATCHPAD_MAX_CHARS} characters in all. Notes for yourself, "
         f"tersely:\n"
         f"{SCRATCHPAD_SECTIONS}"
         f"No logs, code or command output. The pad is kept and shown after every trim; update it only when the "
-        f"goal, plan or a key fact changed.</compact-scratchpad-nudge>"
+        f"goal, plan, a key fact or an unproven item changed.</compact-scratchpad-nudge>"
     )
 
 
@@ -416,9 +420,27 @@ def scratchpad_available(names, data):
     return False
 
 
+def _has_unproven(pad):
+    """True when the pad's "## Unproven" section holds text."""
+    inside = False
+    for line in pad.split("\n"):
+        if line.startswith("## "):
+            inside = line[3:].strip() == "Unproven"
+        elif inside and line.strip():
+            return True
+    return False
+
+
+def _pad_block(text):
+    """The pad in its tags, capped at SCRATCHPAD_MAX_CHARS, then UNPROVEN_REMINDER when it applies."""
+    pad = text[:SCRATCHPAD_MAX_CHARS]
+    reminder = f"\n{UNPROVEN_REMINDER}" if _has_unproven(pad) else ""
+    return f"<compact-scratchpad>\n{pad}\n</compact-scratchpad>{reminder}"
+
+
 def scratchpad_block(text):
-    """The trim note's labelled block carrying the agent's pad, capped at SCRATCHPAD_MAX_CHARS."""
-    return f"{SCRATCHPAD_LABEL}\n<compact-scratchpad>\n{text[:SCRATCHPAD_MAX_CHARS]}\n</compact-scratchpad>"
+    """The trim note's labelled block carrying the agent's pad."""
+    return f"{SCRATCHPAD_LABEL}\n{_pad_block(text)}"
 
 
 def recap_instruction(sid, names):
@@ -426,9 +448,9 @@ def recap_instruction(sid, names):
     load = f" (load it first by calling {names['scratchpad_load']})" if names.get("scratchpad_load") else ""
     return (
         f"<compact-recap-restart>Write your full scratchpad now, before your next step: your context restarts "
-        f"from it, and the restart shows only the task, the pad and the newest turn. Write all six sections with "
+        f"from it, and the restart shows only the task, the pad and the newest turn. Write all seven sections with "
         f"{names['scratchpad']}(session_id=\"{sid}\", command=\"create\", objective=..., facts=..., changes=..., "
-        f"verification=..., dead_ends=..., remaining_plan=...){load}, as if starting fresh with only the task and "
+        f"verification=..., unproven=..., dead_ends=..., remaining_plan=...){load}, as if starting fresh with only the task and "
         f"the pad in view, at most {SCRATCHPAD_MAX_CHARS} characters in all. Notes for yourself, tersely:\n"
         f"{SCRATCHPAD_SECTIONS}"
         f"No logs, code or command output.</compact-recap-restart>"
@@ -441,7 +463,7 @@ def recap_restart_text(sid, pad, names=None):
     return (
         f"[smarter-compact: session {sid}] {RESTART_LABEL} "
         f'{names["search"]}(session_id="{sid}", query=...) finds them.\n'
-        f"<compact-scratchpad>\n{pad[:SCRATCHPAD_MAX_CHARS]}\n</compact-scratchpad>"
+        f"{_pad_block(pad)}"
     )
 
 

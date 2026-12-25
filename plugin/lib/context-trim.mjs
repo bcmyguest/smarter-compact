@@ -122,13 +122,16 @@ const SCRATCHPAD_TOOL = "smart_compact_scratchpad";
 // Heads the pad in every trim note; same as SCRATCHPAD_LABEL in proxy core.py.
 export const SCRATCHPAD_LABEL = "Your scratchpad, kept across trims (possibly stale; update it if the goal, plan or a key fact changed):";
 const SCRATCHPAD_TOOL_RE = /(?:^|[^a-z0-9])smart_compact_scratchpad$/;
-/** The six section lines the nudge and the recap instruction both list; proxy SCRATCHPAD_SECTIONS. */
+/** The seven section lines the nudge and the recap instruction both list; proxy SCRATCHPAD_SECTIONS. */
 export const SCRATCHPAD_SECTIONS = "- objective: the goal and how it is checked\n"
   + "- facts: facts you would otherwise re-discover (paths, commands, values) and decisions and why\n"
   + "- changes: files you wrote (paths) and what each holds\n"
   + "- verification: what you ran and what passed or failed\n"
+  + "- unproven: what is not proven yet and why: checks you wrote or guessed yourself, causes not found, assumptions; remove an item only when it is proven, and go back to every item before you report the task done\n"
   + "- dead_ends: approaches that failed and why\n"
   + "- remaining_plan: your next steps\n";
+/** Follows the pad in a trim or restart note when its unproven section has text; proxy UNPROVEN_REMINDER. */
+export const UNPROVEN_REMINDER = "The pad lists unproven items: go back to each one before you say the task is done.";
 /** Heads the recap restart note; the pad is the whole recap of what left the context; proxy RESTART_LABEL. */
 export const RESTART_LABEL = "Your context restarted from your scratchpad: the task, this pad and the newest turn are all that is in view. Earlier turns are stored, not summarized:";
 // The recall tools under any namespace separator; same as _RECALL_TOOL_RE in proxy core.py.
@@ -1518,11 +1521,11 @@ export function scratchpadNudge(sid, names) {
   return "<compact-scratchpad-nudge>Your context will be trimmed soon: older turns will be removed. Save your "
     + "notes, then keep working: this is automatic, not a stopping point. The user is not waiting for an update. "
     + `Write them with ${names.scratchpad}(session_id="${sid}", command="update", objective=..., facts=..., `
-    + "changes=..., verification=..., dead_ends=..., remaining_plan=...)" + load + ": each field is optional and an "
+    + "changes=..., verification=..., unproven=..., dead_ends=..., remaining_plan=...)" + load + ": each field is optional and an "
     + `omitted one keeps its value, at most ${SCRATCHPAD_MAX_CHARS} characters in all. Notes for yourself, tersely:\n`
     + SCRATCHPAD_SECTIONS
     + "No logs, code or command output. The pad is kept and shown after every trim; update it only when the "
-    + "goal, plan or a key fact changed.</compact-scratchpad-nudge>";
+    + "goal, plan, a key fact or an unproven item changed.</compact-scratchpad-nudge>";
 }
 
 /** True when the request offers the scratchpad tool, or Claude Code's deferred-tool list names it; proxy scratchpad_available. */
@@ -1536,18 +1539,34 @@ export function scratchpadAvailable(names, messages) {
   });
 }
 
-/** The trim note's labelled block carrying the agent's pad, capped at SCRATCHPAD_MAX_CHARS; proxy scratchpad_block. */
+/** True when the pad's "## Unproven" section holds text; proxy _has_unproven. */
+function hasUnproven(pad) {
+  let inside = false;
+  for (const line of pad.split("\n")) {
+    if (line.startsWith("## ")) inside = line.slice(3).trim() === "Unproven";
+    else if (inside && line.trim()) return true;
+  }
+  return false;
+}
+
+/** The pad in its tags, capped at SCRATCHPAD_MAX_CHARS, then UNPROVEN_REMINDER when it applies; proxy _pad_block. */
+function padBlock(text) {
+  const pad = text.slice(0, SCRATCHPAD_MAX_CHARS);
+  return `<compact-scratchpad>\n${pad}\n</compact-scratchpad>${hasUnproven(pad) ? `\n${UNPROVEN_REMINDER}` : ""}`;
+}
+
+/** The trim note's labelled block carrying the agent's pad; proxy scratchpad_block. */
 export function scratchpadBlock(text) {
-  return `${SCRATCHPAD_LABEL}\n<compact-scratchpad>\n${text.slice(0, SCRATCHPAD_MAX_CHARS)}\n</compact-scratchpad>`;
+  return `${SCRATCHPAD_LABEL}\n${padBlock(text)}`;
 }
 
 /** The trim-time order to write the whole pad now; the restart shows only the task, the pad and the newest turn. Proxy recap_instruction. */
 export function recapInstruction(sid, names) {
   const load = names.scratchpadLoad ? ` (load it first by calling ${names.scratchpadLoad})` : "";
   return "<compact-recap-restart>Write your full scratchpad now, before your next step: your context restarts "
-    + "from it, and the restart shows only the task, the pad and the newest turn. Write all six sections with "
+    + "from it, and the restart shows only the task, the pad and the newest turn. Write all seven sections with "
     + `${names.scratchpad}(session_id="${sid}", command="create", objective=..., facts=..., changes=..., `
-    + "verification=..., dead_ends=..., remaining_plan=...)" + load + ", as if starting fresh with only the task and "
+    + "verification=..., unproven=..., dead_ends=..., remaining_plan=...)" + load + ", as if starting fresh with only the task and "
     + `the pad in view, at most ${SCRATCHPAD_MAX_CHARS} characters in all. Notes for yourself, tersely:\n`
     + SCRATCHPAD_SECTIONS
     + "No logs, code or command output.</compact-recap-restart>";
@@ -1556,7 +1575,7 @@ export function recapInstruction(sid, names) {
 /** The restart note: where the earlier turns went, and the rendered pad the fresh start sees; proxy recap_restart_text. */
 export function recapRestartText(sid, pad, names = LEGACY_RECALL_NAMES) {
   return `[smarter-compact: session ${sid}] ${RESTART_LABEL} ${names.search}(session_id="${sid}", query=...) finds them.\n`
-    + `<compact-scratchpad>\n${pad.slice(0, SCRATCHPAD_MAX_CHARS)}\n</compact-scratchpad>`;
+    + padBlock(pad);
 }
 
 /** The message with note appended: a text part on a user message, after a tool message's last text result; else null. */
