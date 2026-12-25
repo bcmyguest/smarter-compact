@@ -2,7 +2,9 @@
 
 import copy
 import json
+import shutil
 import sqlite3
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -11,13 +13,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_context_proxy import SID, Base, anth_history, anth_request  # noqa: E402
 
-from smarter_compact.core import recall_tool_names, scratchpad_nudge  # noqa: E402
+from smarter_compact.core import (  # noqa: E402
+    SCRATCHPAD_LABEL, SCRATCHPAD_MAX_CHARS, recall_tool_names, recap_instruction, recap_restart_text,
+    scratchpad_block, scratchpad_nudge,
+)
 
 NUDGE_TAG = "<compact-scratchpad-nudge>"
 # Any prompt passes this fraction of BIG, so the nudge fires without a trim.
 LOW = 1e-6
 SECTIONS = ("objective", "facts", "changes", "verification", "dead_ends", "remaining_plan")
 PAD = "## Objective\nship X\n\n## Facts and decisions\nthe store is at ~/context\n\n## Remaining plan\n1. docs"
+# A pad from a version that had an "## Unproven" section; the heading is an unknown one now.
+OLD_PAD = "## Verification\ngreen\n\n## Unproven\nthe import check: I guessed its input\n\n## Remaining plan\nreport"
+TEXTS_JS = """
+const m = await import(process.argv[1]);
+const [sid, pads] = JSON.parse(process.argv[2]);
+const names = m.recallToolNames([{ name: "smart_compact_scratchpad" }]);
+console.log(JSON.stringify([m.scratchpadNudge(sid, names), m.recapInstruction(sid, names),
+  ...pads.flatMap((p) => [m.scratchpadBlock(p), m.recapRestartText(sid, p, names)])]));
+"""
 
 
 def ask(msgs, t):
@@ -68,6 +82,23 @@ class ScratchpadSectionTests(Base):
         self.assertIn("1. docs\\n</compact-scratchpad>", dumped)
         self.assertNotIn(NUDGE_TAG, dumped)
         self.assertEqual([e["scratchpad_chars"] for e in self.events("trim")], [len(PAD)])
+
+    def test_a_pad_with_an_unproven_heading_is_shown_whole(self):
+        shown = f"<compact-scratchpad>\n{OLD_PAD}\n</compact-scratchpad>"
+        self.assertEqual(scratchpad_block(OLD_PAD), f"{SCRATCHPAD_LABEL}\n{shown}")
+        self.assertTrue(recap_restart_text(SID, OLD_PAD).endswith(shown))
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_the_plugin_sends_the_same_texts(self):
+        names = recall_tool_names(["smart_compact_scratchpad"])
+        pads = ["goal: X", PAD, OLD_PAD, "x" * (SCRATCHPAD_MAX_CHARS + 1)]
+        module = (Path(__file__).resolve().parents[2] / "plugin" / "lib" / "context-trim.mjs").as_uri()
+        out = subprocess.run(["node", "--input-type=module", "-e", TEXTS_JS, module, json.dumps([SID, pads])],
+                             capture_output=True, check=True, encoding="utf-8").stdout
+        ours = [scratchpad_nudge(SID, names), recap_instruction(SID, names)]
+        for pad in pads:
+            ours += [scratchpad_block(pad), recap_restart_text(SID, pad, names)]
+        self.assertEqual(json.loads(out), ours)
 
 
 if __name__ == "__main__":

@@ -16,16 +16,20 @@ except ImportError:  # unit tests stub litellm with only CustomLogger
     CustomLLM = object
 
 from smarter_compact import Settings, local_embed, process_request, process_usage, startup  # noqa: E402
-from smarter_compact.core import STREAM_TAIL_BYTES, note_stream_edits  # noqa: E402
+from smarter_compact.core import STREAM_TAIL_BYTES, SessionStopped, note_stream_edits  # noqa: E402
 
 
 class SmarterCompactHook(CustomLogger):
     async def async_pre_call_hook(self, user_api_key_dict, cache, data, call_type):
-        # File I/O runs off the event loop; process_request never raises. A pass-through call (the
+        # File I/O runs off the event loop; process_request raises only SessionStopped. A pass-through call (the
         # Codex subscription route) is told apart by its route, and its call id lives on the logging object.
         route = getattr(user_api_key_dict, "request_route", None)
         call_id = getattr(data.get("litellm_logging_obj"), "litellm_call_id", None) if isinstance(data, dict) else None
-        return await asyncio.to_thread(process_request, data, call_type, route=route, call_id=call_id)
+        try:
+            return await asyncio.to_thread(process_request, data, call_type, route=route, call_id=call_id)
+        except SessionStopped as exc:
+            from fastapi import HTTPException  # a litellm[proxy] dependency the unit tests lack
+            raise HTTPException(status_code=400, detail=str(exc)) from None
 
     async def async_log_success_event(self, kwargs, response_obj, start_time, end_time):
         # Streams arrive here once, with the assembled response. kwargs carries the litellm_call_id that

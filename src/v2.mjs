@@ -7,8 +7,8 @@ import { fileURLToPath } from "node:url";
 import { ensureProductEnv, PRODUCT, PRODUCT_NAME, stateParent } from "../plugin/lib/brand.mjs";
 import { SMART_COMPACT_BODY, isSmartCompactPrompt, registerSession, writeForceFlag } from "../plugin/lib/context-store.mjs";
 import {
-  addStandingInstruction, compactionSummary, logFailOpen, promptTokensFromOpenCode, recallToolNames, recordPromptUsage,
-  recordStepUsage, trimContext, trimSettings,
+  addContextNotice, addStandingInstruction, compactionSummary, logFailOpen, promptTokensFromOpenCode, recallToolNames,
+  recordPromptUsage, recordStepUsage, trimContext, trimSettings,
 } from "../plugin/lib/context-trim.mjs";
 import { ensureContextProxyRunning } from "../plugin/lib/proxy-daemon.mjs";
 import { envFromPluginOptions } from "./options.mjs";
@@ -61,8 +61,9 @@ async function registerSearchTools(ctx, { home, env, enabled, directory }) {
         environment: {
           HOME: home,
           SMARTER_COMPACT_STATE_DIR: stateParent(home, env),
-          // The server lists the scratchpad tool unless it sees CONTEXT_SCRATCHPAD=0, so forward the flag when set.
+          // The server lists the scratchpad tool unless it sees CONTEXT_SCRATCHPAD=0, so forward the flag and the pad cap when set.
           ...(env.CONTEXT_SCRATCHPAD ? { CONTEXT_SCRATCHPAD: env.CONTEXT_SCRATCHPAD } : {}),
+          ...(env.CONTEXT_SCRATCHPAD_MAX_CHARS ? { CONTEXT_SCRATCHPAD_MAX_CHARS: env.CONTEXT_SCRATCHPAD_MAX_CHARS } : {}),
         },
         enabled: true,
       },
@@ -135,6 +136,7 @@ export async function setup(ctx, options = {}) {
       // namespaces the recall tools as `<server>.<tool>`, i.e. `smarter-compact.smart_compact_search`.
       const names = recallToolNames(event.tools);
       const pushed = addStandingInstruction(event.system, settings, names);
+      addContextNotice(event.system, settings, names);
       if (!reportedSystem.has(event.sessionID)) {
         if (reportedSystem.size > MAX_SESSIONS) reportedSystem.clear();
         reportedSystem.add(event.sessionID);

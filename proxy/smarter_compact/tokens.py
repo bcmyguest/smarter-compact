@@ -95,6 +95,12 @@ def estimate_prompt_tokens(chars, usage, root, default_ratio):
     return math.ceil(chars / _ratio(last, default_ratio))
 
 
+def estimate_added_tokens(chars, usage, root, default_ratio):
+    """Tokens of `chars` characters of conversation, at the ratio estimate_prompt_tokens uses."""
+    sample = _sample(_usage_threads(usage).get(root)) or (_sample(usage.get("last")) if isinstance(usage, dict) else None)
+    return math.ceil(chars / _ratio(sample, default_ratio))
+
+
 def record_usage(state, root, chars, tokens):
     """Store a reported prompt size (tokens) for a request of `chars` characters in thread `root` into state["usage"].
 

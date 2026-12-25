@@ -5,7 +5,10 @@
  * PreCompact prints the pad as summary instructions: Claude Code uses that stdout, Codex ignores it.
  * A failure prints nothing and exits 0: the session continues unchanged.
  */
+import { ensureProductEnv } from "../lib/brand.mjs";
 import { padContextText, padSummaryInstructions, sessionPadText } from "../lib/compact-pad.mjs";
+
+ensureProductEnv();
 
 function readStdin() {
   return new Promise((resolve) => {

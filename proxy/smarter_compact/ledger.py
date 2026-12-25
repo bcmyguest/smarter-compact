@@ -270,6 +270,11 @@ def effects(name, args):
     return out + ([("test", " ".join(command.split()))] if TEST_RE.search(command) else [("global",)])
 
 
+def test_command(name, args):
+    """The command of a shell call that runs tests, spaces collapsed, else None."""
+    return next((e[1] for e in effects(name, args) if e[0] == "test"), None)
+
+
 
 def _range_label(lo, hi, kind):
     if kind == "tail":

@@ -6,8 +6,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { contextRoot, sanitizeSessionId } from "./context-store.mjs";
-import { SCRATCHPAD_MAX_CHARS, scratchpadEnabled } from "./mcp/context-store.mjs";
+import { contextRoot, sanitizeSessionId, scratchpadMaxChars } from "./context-store.mjs";
+import { scratchpadEnabled } from "./mcp/context-store.mjs";
 
 // Same wrapper the proxy's trim note uses, so the agent reads one shape wherever the pad shows up.
 const PAD_OPEN = "<compact-scratchpad>";
@@ -34,7 +34,7 @@ export function sessionPadText(env = process.env, sessionId) {
   } catch {
     return "";
   }
-  return text.trim().slice(0, SCRATCHPAD_MAX_CHARS);
+  return text.trim().slice(0, scratchpadMaxChars(env));
 }
 
 /** The SessionStart(compact) additionalContext: the pad under its wrapper, like the trim note. */
@@ -42,7 +42,7 @@ export function padContextText(pad) {
   return `${PAD_CONTEXT_HEADER}\n${PAD_OPEN}\n${pad}\n${PAD_CLOSE}`;
 }
 
-/** The PreCompact instructions: keep the pad's facts in the summary; plain text, under 10,000 chars. */
+/** The PreCompact instructions: keep the pad's facts in the summary; plain text, under 10,000 chars at the default cap. */
 export function padSummaryInstructions(pad) {
   return `${PAD_SUMMARY_HEADER}\n${PAD_OPEN}\n${pad}\n${PAD_CLOSE}\n`;
 }

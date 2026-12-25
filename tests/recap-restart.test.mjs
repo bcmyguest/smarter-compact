@@ -114,14 +114,13 @@ test("the next request after the pad write restarts", withHome(async (home) => {
   const nxt = reply(msgs, 1);
   const view = await run(home, nxt);
   const dumped = JSON.stringify(view);
-  // The task with the pad note, the open call and its result: nothing else from the older turns.
-  assert.equal(view.length, 3);
+  // The task with the pad note, the user message sent with the request, the open call and its result.
+  assert.equal(view.length, 4);
   assert.deepEqual(view[0].content.slice(1), msgs[0].content);
-  assert.deepEqual(view[1], nxt.at(-2));
-  assert.deepEqual(view[2], nxt.at(-1));
+  assert.deepEqual(view.slice(1), nxt.slice(-3));
   assert.ok(dumped.includes(RESTART_LABEL));
   assert.ok(dumped.includes("fix the flaky test"));
-  for (const gone of ["question 1", "question 2", "question 3", "next 0", "out 2"]) {
+  for (const gone of ["question 1", "question 2", "question 3", "out 2"]) {
     assert.ok(!dumped.includes(gone), `${gone} left the restart view`);
   }
   const ev = events(home, "recap_restart");
@@ -145,9 +144,9 @@ test("a plain user tail keeps task and tail", withHome(async (home) => {
   writePad(home, PAD);
   const nxt = ask(msgs, 1);
   const view = await run(home, nxt);
-  assert.equal(view.length, 2);
+  assert.equal(view.length, 3);
   assert.deepEqual(view[0].content.slice(1), msgs[0].content);
-  assert.deepEqual(view[1], nxt.at(-1));
+  assert.deepEqual(view.slice(1), nxt.slice(-2));
   assert.ok(JSON.stringify(view).includes("fix the flaky test"));
 }));
 
