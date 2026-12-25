@@ -142,6 +142,8 @@ const RECAP_CLAUDE_MAX_TOKENS = 168000;
 const RECAP_HAIKU_MAX_TOKENS = 100000;
 // CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS: per thread root, the last pad write or nudge; same as core.NUDGE_MARK_KEY.
 const NUDGE_MARK_KEY = "nudge_mark";
+// Opens the system-prompt notice that says who sends the tagged requests; same text as core.NOTICE_MARKER.
+const NOTICE_MARKER = "Context manager: the user runs this session through smarter-compact";
 // The recall tools under any namespace separator; same as _RECALL_TOOL_RE in proxy core.py.
 const RECALL_TOOL_RE = /(?:^|[^a-z0-9])(?:smart_compact_search|smart_compact_sql|smart_compact_get|context_status)$/;
 // Start of the message in which Claude Code names the MCP tools it defers; same as DEFERRED_TOOLS_HEAD in proxy core.py.
@@ -1158,6 +1160,27 @@ export function addStandingInstruction(system, settings, names) {
   return true;
 }
 
+/** The system-prompt notice of the tagged requests this session will get, "" when none; core.context_notice without a role: notes go inline here. */
+export function contextNotice(names, recap, nudges) {
+  if (!recap && !nudges) return "";
+  return `${NOTICE_MARKER}, which manages the context window.`
+    + (recap ? " When the context reaches the size limit set for it, smarter-compact sends a <compact-recap-restart> "
+      + `request asking you to write your full scratchpad with ${names.scratchpad}. Once you have written `
+      + "it, smarter-compact restarts the context from the task, that scratchpad and the newest turn." : "")
+    + (nudges ? " As the conversation grows, smarter-compact sends <compact-scratchpad-nudge> requests asking you to "
+      + `save your notes with ${names.scratchpad}.` : "");
+}
+
+/** Push contextNotice onto system when a tagged request can come and the scratchpad tool is offered; true when pushed. */
+export function addContextNotice(system, settings, names) {
+  if (!settings.enabled || !settings.scratchpad || !names.scratchpadOffered || !Array.isArray(system)) return false;
+  const text = contextNotice(names, settings.recapRestart, (settings.scratchpadNudgeEveryTokens ?? 0) > 0);
+  const shown = (part) => String((typeof part === "string" ? part : part?.text) || "");
+  if (!text || system.some((part) => shown(part).includes(NOTICE_MARKER))) return false;
+  system.push({ type: "text", text });
+  return true;
+}
+
 /** Start of every cleared or masked result's placeholder; detection matches on it. Same as compress.MASK_PREFIX. */
 export const MASK_PREFIX = "[smarter-compact: tool output cleared to save context;";
 
@@ -1601,8 +1624,10 @@ export function scratchpadBlock(text, cap = SCRATCHPAD_MAX_CHARS) {
 /** The threshold order to write the whole pad now; the restart shows only the task, the pad and the newest turn. Proxy recap_instruction. */
 export function recapInstruction(sid, names, cap = SCRATCHPAD_MAX_CHARS) {
   const load = names.scratchpadLoad ? ` (load it first by calling ${names.scratchpadLoad})` : "";
-  return "<compact-recap-restart>Write your full scratchpad now, before your next step: your context restarts "
-    + "from it, and the restart shows only the task, the pad and the newest turn. Write all six sections with "
+  return "<compact-recap-restart>Sent by smarter-compact, the context manager this session runs through: the context "
+    + "reached the size limit set for it and restarts from your scratchpad once you have written it. Write the "
+    + "full scratchpad now, before your next step; the restart shows only the task, the pad and the newest turn. "
+    + "Write all six sections with "
     + `${names.scratchpad}(session_id="${sid}", command="create", objective=..., facts=..., changes=..., `
     + "verification=..., dead_ends=..., remaining_plan=...)" + load + ", as if starting fresh with only the task and "
     + `the pad in view, at most ${cap} characters in all:\n`

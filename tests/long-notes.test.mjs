@@ -5,7 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { sessionPadText } from "../plugin/lib/compact-pad.mjs";
-import { RESTART_END, SCRATCHPAD_MAX_CHARS, trimContext, trimSettings } from "../plugin/lib/context-trim.mjs";
+import {
+  RESTART_END, SCRATCHPAD_MAX_CHARS, addContextNotice, contextNotice, recallToolNames, trimContext, trimSettings,
+} from "../plugin/lib/context-trim.mjs";
 import {
   SCRATCHPAD_MCP_TOOL, SCRATCHPAD_SECTIONS, callContextStoreTool, contextStoreTools,
 } from "../plugin/lib/mcp/context-store.mjs";
@@ -207,3 +209,25 @@ test("the MCP server scales the section caps and a pad full in every section fit
     assert.deepEqual(contextStoreTools({ CONTEXT_SCRATCHPAD_MAX_CHARS: raw }).at(-1), SCRATCHPAD_MCP_TOOL);
   }
 }));
+
+test("the notice goes on once, only for the requests that are on and an offered tool", () => {
+  const names = recallToolNames([{ name: "smarter-compact.smart_compact_scratchpad" }]);
+  const add = (env, offered = names) => {
+    const system = [{ type: "text", text: "S" }];
+    const settings = trimSettings(env, "/nonexistent");
+    const pushed = addContextNotice(system, settings, offered);
+    assert.equal(addContextNotice(system, settings, offered), false);
+    assert.equal(system.length, pushed ? 2 : 1);
+    return pushed ? system[1].text : null;
+  };
+  assert.equal(add({}), null);
+  assert.equal(add({ ...RECAP, CONTEXT_SCRATCHPAD: "0" }), null);
+  assert.equal(add(RECAP, recallToolNames([{ name: "bash" }])), null);
+  for (const [env, recap, nudges] of [[RECAP, true, false], [EVERY, false, true], [{ ...RECAP, ...EVERY }, true, true]]) {
+    const text = add(env);
+    assert.equal(text, contextNotice(names, recap, nudges));
+    assert.deepEqual([text.includes(RECAP_TAG), text.includes(NUDGE_TAG)], [recap, nudges]);
+    assert.match(text, /with smarter-compact\.smart_compact_scratchpad/);
+    assert.doesNotMatch(text, /inside tool output/);
+  }
+});

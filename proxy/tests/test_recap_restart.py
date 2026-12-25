@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_context_proxy import SID, Base, anth_history, anth_request  # noqa: E402
 
-from smarter_compact.core import RESTART_LABEL, recap_instruction, recall_tool_names  # noqa: E402
+from smarter_compact.core import NOTICE_MARKER, RESTART_LABEL, recap_instruction, recall_tool_names  # noqa: E402
 
 INSTRUCTION_TAG = "<compact-recap-restart>"
 PAD = "## Objective\nfix the flaky test\n\n## Remaining plan\nrewrite the fixture\n"
@@ -84,7 +84,9 @@ class RecapRestartTests(Base):
 
     def test_below_the_threshold_sends_nothing(self):
         msgs = anth_history(2)
-        on = json.dumps(self.on(msgs, scratchpad_nudge_at=0.99), sort_keys=True)
+        on = self.on(msgs, scratchpad_nudge_at=0.99)
+        self.assertIn(NOTICE_MARKER, on["system"].pop()["text"])  # the notice is the only difference from off
+        on = json.dumps(on, sort_keys=True)
         self.assertNotIn(INSTRUCTION_TAG, on)
         self.ctx = Path(self.tmp.name) / "off"
         off = json.dumps(self.on(msgs, recap_restart=False, scratchpad_nudge_at=0.99), sort_keys=True)

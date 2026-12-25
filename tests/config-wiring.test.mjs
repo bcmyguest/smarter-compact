@@ -89,6 +89,26 @@ test("OpenCode 2: the scratchpad cap reaches the MCP server when set", async () 
   }
 });
 
+test("OpenCode 2: the context hook adds the recap notice on every request, only with recap restart on", async () => {
+  for (const on of [false, true]) {
+    const home = isolate({ SMARTER_COMPACT_AUTO_PROXY: "0", ...(on ? { CONTEXT_RECAP_RESTART: "1" } : {}) });
+    const { ctx, hooks } = fakeCtx(home);
+    const stop = await setup(ctx, {});
+    const sent = [];
+    for (let k = 1; k <= 2; k++) {
+      const event = { sessionID: "oc3", system: [{ type: "text", text: "S" }],
+        tools: [{ name: "smart_compact_scratchpad" }],
+        messages: Array.from({ length: k }, (_, i) => ({ role: "user", content: [{ type: "text", text: `turn ${i}` }] })) };
+      await hooks.context(event);
+      sent.push(event.system);
+    }
+    stop();
+    assert.deepEqual(sent[0], sent[1]);
+    assert.equal(sent[0].filter((part) => part.text.includes("<compact-recap-restart>")).length, on ? 1 : 0);
+    assert.equal(sent[0].length, on ? 3 : 2);
+  }
+});
+
 test("OpenCode 2: proxyPort option is the port auto-start probes, over the environment", async () => {
   const probes = [];
   const probe = http.createServer((req, res) => { probes.push(req.url); res.end("ok"); });

@@ -7,8 +7,8 @@ import { fileURLToPath } from "node:url";
 import { ensureProductEnv, PRODUCT, PRODUCT_NAME, stateParent } from "../plugin/lib/brand.mjs";
 import { SMART_COMPACT_BODY, isSmartCompactPrompt, registerSession, writeForceFlag } from "../plugin/lib/context-store.mjs";
 import {
-  addStandingInstruction, compactionSummary, logFailOpen, promptTokensFromOpenCode, recallToolNames, recordPromptUsage,
-  recordStepUsage, trimContext, trimSettings,
+  addContextNotice, addStandingInstruction, compactionSummary, logFailOpen, promptTokensFromOpenCode, recallToolNames,
+  recordPromptUsage, recordStepUsage, trimContext, trimSettings,
 } from "../plugin/lib/context-trim.mjs";
 import { ensureContextProxyRunning } from "../plugin/lib/proxy-daemon.mjs";
 import { envFromPluginOptions } from "./options.mjs";
@@ -136,6 +136,7 @@ export async function setup(ctx, options = {}) {
       // namespaces the recall tools as `<server>.<tool>`, i.e. `smarter-compact.smart_compact_search`.
       const names = recallToolNames(event.tools);
       const pushed = addStandingInstruction(event.system, settings, names);
+      addContextNotice(event.system, settings, names);
       if (!reportedSystem.has(event.sessionID)) {
         if (reportedSystem.size > MAX_SESSIONS) reportedSystem.clear();
         reportedSystem.add(event.sessionID);

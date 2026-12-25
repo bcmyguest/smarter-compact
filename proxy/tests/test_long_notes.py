@@ -14,8 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_context_proxy import SID, Base, headers  # noqa: E402
 
 from smarter_compact.core import (  # noqa: E402
-    RESTART_END, SCRATCHPAD_MAX_CHARS, process_request, recall_tool_names, recap_instruction, recap_restart_text,
-    scratchpad_block, scratchpad_nudge,
+    NOTICE_MARKER, RESTART_END, SCRATCHPAD_MAX_CHARS, STANDING_MARKER, context_notice, process_request,
+    recall_tool_names, recap_instruction, recap_restart_text, scratchpad_block, scratchpad_nudge,
 )
 from smarter_compact.settings import Settings  # noqa: E402
 
@@ -39,6 +39,15 @@ console.log(JSON.stringify([m.scratchpadNudge(sid, names, cap), m.recapInstructi
   caps.map((c) => env({ CONTEXT_SCRATCHPAD_MAX_CHARS: c }).scratchpadMaxChars),
   models.map(([at, model]) => m.recapLimitFor(env({ CONTEXT_TRIM_AT_TOKENS: String(at) }), model))]));
 """
+NOTICE_JS = """
+const m = await import(process.argv[1]);
+const names = m.recallToolNames([{ name: "smart_compact_scratchpad" }]);
+console.log(JSON.stringify([[true, false], [false, true], [true, true], [false, false]].map((on) => m.contextNotice(names, ...on))));
+"""
+HOOK = "[Bash s1] Project reminder: keep the changelog current."
+RECAP_ON = {"CONTEXT_RECAP_RESTART": "1"}
+EVERY_ON = {"CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS": "20000"}
+PAD_TOOL = "mcp__smarter-compact__smart_compact_scratchpad"
 
 
 def step(k, size=RESULT_CHARS):
@@ -304,6 +313,100 @@ class LongNotesTests(Base):
             scratchpad_nudge(SID, names, 5000), recap_instruction(SID, names, 5000), scratchpad_block(LONG_PAD, 5000),
             recap_restart_text(SID, LONG_PAD, names, 5000), RESTART_END,
             [Settings.from_env({"CONTEXT_SCRATCHPAD_MAX_CHARS": c}).scratchpad_max_chars for c in caps], limits])
+
+
+class NoticeTests(Base):
+    """The system-prompt notice of the requests CONTEXT_RECAP_RESTART and the every-tokens nudge send."""
+
+    def request(self, msgs, call_type="anthropic_messages", tools=("Bash", "smart_compact_scratchpad"), **env):
+        env = {"SMARTER_COMPACT_STATE_DIR": self.tmp.name, "CONTEXT_TRIM_AT_TOKENS": "95000",
+               "CONTEXT_SCRATCHPAD_MAX_CHARS": "12000", "CONTEXT_COMPRESS_OVER_TOKENS": "0", **env}
+        data = {"model": HAIKU, "messages": copy.deepcopy(msgs), "tools": [{"name": n} for n in tools], **headers(SID)}
+        if call_type == "anthropic_messages":
+            data["system"] = [{"type": "text", "text": "S" * 40000}]
+        return process_request(data, call_type, Settings.from_env(env))
+
+    def notices(self, data):
+        return [b["text"] for b in data["system"] if NOTICE_MARKER in b["text"]]
+
+    def hooked(self, k):
+        """A tool exchange followed by the client's system message carrying a project hook's output."""
+        return [*step(k), {"role": "system", "content": [{"type": "text", "text": HOOK}]}]
+
+    def test_the_notice_is_absent_by_default_and_without_the_tool(self):
+        plain = self.request([TASK])
+        self.assertEqual(len(plain["system"]), 2)
+        self.assertIn(STANDING_MARKER, plain["system"][1]["text"])
+        for env, tools in (({}, ("smart_compact_scratchpad",)), (RECAP_ON, ("Bash",)),
+                           ({**RECAP_ON, "CONTEXT_SCRATCHPAD": "0"}, ("smart_compact_scratchpad",)),
+                           ({**RECAP_ON, **EVERY_ON, "CONTEXT_EVICTION": "1"}, ("smart_compact_scratchpad",))):
+            self.assertEqual(self.notices(self.request([TASK], tools=tools, **env)), [], env)
+
+    def test_the_notice_covers_only_the_requests_that_are_on(self):
+        for env, tags in ((RECAP_ON, (True, False)), (EVERY_ON, (False, True)), ({**RECAP_ON, **EVERY_ON}, (True, True))):
+            [text] = self.notices(self.request([TASK], CONTEXT_STANDING_INSTRUCTION="0", **env))
+            self.assertEqual((RECAP_TAG in text, NUDGE_TAG in text), tags)
+            self.assertIn("smart_compact_scratchpad", text)
+
+    def test_the_system_prompt_stays_byte_identical_through_a_restart(self):
+        msgs, sent = [TASK, {"role": "system", "content": [{"type": "text", "text": HOOK}]}], []
+        for k in range(60):
+            sent.append(self.request(msgs, **RECAP_ON))
+            if RECAP_TAG in json.dumps(sent[-1]["messages"]):
+                break
+            msgs = [*msgs, *self.hooked(k)]
+        asked = sent[-1]["messages"][-1]
+        self.assertEqual(asked["role"], "system")
+        self.assertEqual(asked["content"][0]["text"], HOOK)  # the request is its own block after the client's
+        self.assertTrue(asked["content"][1]["text"].startswith(RECAP_TAG))
+        self.assertEqual(len(asked["content"]), 2)
+        (self.ctx / "scratchpad").mkdir(parents=True, exist_ok=True)
+        (self.ctx / "scratchpad" / f"{SID}.md").write_text(LONG_PAD)
+        sent.append(self.request([*msgs, *pad_step(LONG_PAD), *self.hooked(900)], **RECAP_ON))
+        self.assertIn(RESTART_END, json.dumps(sent[-1]["messages"], ensure_ascii=False))
+        self.assertEqual(len({json.dumps(d["system"]) for d in sent}), 1)
+        [text] = self.notices(sent[0])
+        self.assertIn("only as system messages", text)
+
+    def test_an_inline_thread_never_gains_the_role_sentence(self):
+        first = self.request([TASK, *step(1)], **RECAP_ON)
+        later = self.request([TASK, *step(1), *self.hooked(2)], **RECAP_ON)
+        self.assertNotIn("inside tool output", self.notices(first)[0])
+        self.assertEqual(first["system"], later["system"])
+
+    def test_a_role_thread_drops_the_sentence_when_notes_go_inline(self):
+        self.assertIn("only as system messages", self.notices(self.request([TASK, *self.hooked(1)], **RECAP_ON))[0])
+        self.assertNotIn("inside tool output", self.notices(self.request([TASK, *step(1)], **RECAP_ON))[0])
+
+    def test_a_notice_already_there_is_not_added_again(self):
+        data = self.request([TASK], **RECAP_ON)
+        again = process_request(copy.deepcopy(data), "anthropic_messages", Settings.from_env(
+            {"SMARTER_COMPACT_STATE_DIR": self.tmp.name, **RECAP_ON}))
+        self.assertEqual(len(self.notices(again)), 1)
+
+    def test_a_deferred_tool_counts_as_offered_once_the_client_lists_it(self):
+        listed = {"role": "system", "content": "The following deferred tools are now available via ToolSearch. Their "
+                  f"schemas are NOT loaded.\n{PAD_TOOL}"}
+        self.assertEqual(self.notices(self.request([TASK], tools=("ToolSearch",), **RECAP_ON)), [])
+        [deferred] = self.notices(self.request([TASK, listed], tools=("ToolSearch",), **RECAP_ON))
+        [loaded] = self.notices(self.request([TASK, listed], tools=("ToolSearch", PAD_TOOL), **RECAP_ON))
+        self.assertIn(PAD_TOOL, deferred)
+        self.assertEqual(deferred, loaded)  # loading the tool does not change the notice
+
+    def test_the_chat_route_names_the_clients_own_role(self):
+        msgs = [{"role": "system", "content": "S"}, TASK, {"role": "developer", "content": "D"}]
+        texts = [m["content"] for m in self.request(msgs, "completion", **RECAP_ON)["messages"]
+                 if NOTICE_MARKER in str(m["content"])]
+        self.assertEqual(len(texts), 1)
+        self.assertIn("only as developer messages", texts[0])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_plugin_gives_the_inline_notice(self):
+        out = subprocess.run(["node", "--input-type=module", "-e", NOTICE_JS, MODULE], capture_output=True, check=True,
+                             encoding="utf-8").stdout
+        names = recall_tool_names(["smart_compact_scratchpad"])
+        self.assertEqual(json.loads(out), [context_notice(names, *on) for on in
+                                           ((True, False), (False, True), (True, True), (False, False))])
 
 
 if __name__ == "__main__":
