@@ -26,7 +26,7 @@ and to leave out logs, code and command output. If a pad exists, it asks for an 
 
 `CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS=N` (default `0`, off) replaces that single nudge with one after every `N` estimated tokens of new conversation, counted from the last pad write or nudge, whichever is later. The text and placement are the same; each nudge stays on its item, byte for byte, until the next trim. A request that trims, or that carries or awaits the [recap restart](context-management.md#recap-restart) instruction, sends none. A [notice](context-store.md#proxy-inserted-text) in the system prompt announces these nudges from the first request on; the default single nudge has none.
 
-With `CONTEXT_RECAP_RESTART=1` the `CONTEXT_SCRATCHPAD_NUDGE_AT` nudge is off: the threshold instruction asks for the whole pad.
+With `CONTEXT_RECAP_RESTART=1` the `CONTEXT_SCRATCHPAD_NUDGE_AT` nudge is off: the threshold instruction asks for the whole pad. The `CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS` nudges and the tool description then allow quoted code: the nudge asks for the file path, line number and exact lines of anything unfinished, written in the same step as other tool calls, and both rule out long output.
 
 ## Tool
 

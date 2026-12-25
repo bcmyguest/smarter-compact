@@ -233,6 +233,13 @@ test("a raised cap limits only the whole pad, not a section", withHome(async (ho
   assert.match(fs.readFileSync(file, "utf8"), /\ny+$/);
 }));
 
+test("the tool text allows quoted lines only with the restart on", () => {
+  const described = (value) => contextStoreTools({ CONTEXT_RECAP_RESTART: value }).at(-1).description;
+  for (const off of [undefined, "", "0"]) assert.equal(described(off), SCRATCHPAD_MCP_TOOL.description);
+  assert.match(SCRATCHPAD_MCP_TOOL.description, /; no logs, code or command output\. It persists/);
+  assert.equal(described("1"), SCRATCHPAD_MCP_TOOL.description.replace("no logs, code or command output", "no long output"));
+});
+
 test("only a raised cap's tool texts drop the section caps", () => {
   const texts = (cap) => {
     const tool = contextStoreTools({ CONTEXT_SCRATCHPAD_MAX_CHARS: cap }).at(-1);

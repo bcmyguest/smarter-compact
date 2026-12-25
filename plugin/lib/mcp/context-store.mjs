@@ -232,14 +232,15 @@ function sectionCaps(max) {
     .map(([key, cap]) => [key, Math.floor((cap * room) / SCRATCHPAD_SECTION_SUM)]));
 }
 
-/** The scratchpad tool as listed under a pad cap of max characters. */
-const scratchpadTool = (max, caps = sectionCaps(max)) => ({
+/** The scratchpad tool as listed under a pad cap of max characters; recap: CONTEXT_RECAP_RESTART, whose notes quote the lines that matter. */
+const scratchpadTool = (max, recap = false, caps = sectionCaps(max)) => ({
   name: "smart_compact_scratchpad",
   title: "Task scratchpad that survives context trims",
   description:
     "A small per-session notes file for your own task state, in six sections: "
     + SCRATCHPAD_SECTIONS.map((key) => `${key} (${SCRATCHPAD_GLOSS[key]})`).join(", ")
-    + "; no logs, code or command output. It persists across context trims and every trim note shows it: write it "
+    + `${recap ? "; no long output" : "; no logs, code or command output"}. `
+    + "It persists across context trims and every trim note shows it: write it "
     + "once, then update it when the goal, plan or a key fact changes. update sets every section you pass (an "
     + "omitted one keeps its value, an empty string clears it); create replaces the whole pad with file_text or "
     + "with the sections you pass; view returns numbered lines; str_replace needs old_str to occur exactly once; "
@@ -275,9 +276,12 @@ export function scratchpadEnabled(env = process.env) {
   return !["0", "false", "no", "off"].includes(String(env.CONTEXT_SCRATCHPAD || "1").trim().toLowerCase());
 }
 
+/** True when CONTEXT_RECAP_RESTART is on (default off). */
+const recapRestart = (env) => !["0", "false", "no", "off"].includes(String(env.CONTEXT_RECAP_RESTART || "0").trim().toLowerCase());
+
 /** The tools this server lists: the scratchpad only with CONTEXT_SCRATCHPAD on, so other tool lists stay unchanged. */
 export function contextStoreTools(env = process.env) {
-  return scratchpadEnabled(env) ? [...CONTEXT_STORE_MCP_TOOLS, scratchpadTool(scratchpadMaxChars(env))] : CONTEXT_STORE_MCP_TOOLS;
+  return scratchpadEnabled(env) ? [...CONTEXT_STORE_MCP_TOOLS, scratchpadTool(scratchpadMaxChars(env), recapRestart(env))] : CONTEXT_STORE_MCP_TOOLS;
 }
 
 /** `$SMARTER_COMPACT_STATE_DIR/context` (trimmed), read at call time; same resolver as the hooks. */

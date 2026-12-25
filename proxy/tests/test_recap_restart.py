@@ -14,7 +14,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_context_proxy import SID, Base, anth_history, anth_request  # noqa: E402
 
-from smarter_compact.core import NOTICE_MARKER, RESTART_LABEL, recap_instruction, recall_tool_names  # noqa: E402
+from smarter_compact.core import (  # noqa: E402
+    NOTICE_MARKER, RESTART_LABEL, recall_tool_names, recap_instruction, scratchpad_nudge,
+)
 from smarter_compact.ledger import POINTERS_MAX_CHARS, pointers, walk  # noqa: E402
 
 INSTRUCTION_TAG = "<compact-recap-restart>"
@@ -304,6 +306,16 @@ class RecapRestartTests(Base):
         self.assertEqual(listed([bash("ls", "x")])[0], "")
         long, _ = listed([bash(f"echo {'x' * 300}; pytest d.py; echo {'y' * 300}", "1 passed in 1s")])
         self.assertIn("- passed: pytest d.py; echo yy", long)
+
+    def test_restart_texts_ask_for_the_lines_that_matter(self):
+        names = recall_tool_names(["smart_compact_scratchpad"])
+        for text in (recap_instruction(SID, names), scratchpad_nudge(SID, names, recap=True)):
+            self.assertIn("the file path, the line number and the exact lines that matter", text)
+            self.assertIn("Never paste long output", text)
+            self.assertIn("in the same step as your next tool calls", text)
+            self.assertNotIn("code or command output", text)
+            self.assertNotIn("do not copy", text)
+        self.assertIn("No logs, code or command output.", scratchpad_nudge(SID, names))
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_the_plugin_lists_the_same_pointers(self):

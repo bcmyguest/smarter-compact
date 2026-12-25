@@ -122,6 +122,11 @@ SCRATCHPAD_SECTIONS = (
     "- dead_ends: approaches that failed and why\n"
     "- remaining_plan: your next steps\n"
 )
+# CONTEXT_RECAP_RESTART: what a note must hold when it replaces the turns, and when to write it.
+RECAP_DETAIL = ("For anything unfinished, give the file path, the line number and the exact lines that matter; for each "
+                "finished item, one short line. Never paste long output.")
+RECAP_SAME_STEP = ("in the same step as your next tool calls if you can make several at once (their results stay in "
+                   "view), else before your next step")
 # CONTEXT_RECAP_RESTART: heads the restart note; the pad is the whole recap of what left the context.
 RESTART_LABEL = ("Your context restarted from your scratchpad: the task, this pad and the newest turn are all "
                  "that is in view. Earlier turns are stored, not summarized:")
@@ -399,18 +404,22 @@ def stop_text(trims, limit):
             f"(CONTEXT_STALL_STOP={limit}). Send a new user message to continue.")
 
 
-def scratchpad_nudge(sid, names, cap=SCRATCHPAD_MAX_CHARS):
-    """The once-per-trim-cycle nudge to save task state; fixed for a session and tool name (CONTEXT_SCRATCHPAD)."""
+def scratchpad_nudge(sid, names, cap=SCRATCHPAD_MAX_CHARS, recap=False):
+    """The once-per-trim-cycle nudge to save task state; fixed for a session and tool name (CONTEXT_SCRATCHPAD). recap:
+    CONTEXT_RECAP_RESTART, whose notes hold the lines that matter."""
+    when = f" Write them {RECAP_SAME_STEP}." if recap else ""
+    detail = RECAP_DETAIL if recap else "No logs, code or command output."
     load = f" (load it first by calling {names['scratchpad_load']})" if names.get("scratchpad_load") else ""
     return (
         f"<compact-scratchpad-nudge>Your context will be trimmed soon: older turns will be removed. Save your "
-        f"notes, then keep working: this is automatic, not a stopping point. The user is not waiting for an update. "
+        f"notes, then keep working: this is automatic, not a stopping point. The user is not waiting for an update."
+        f"{when} "
         f"Write them with {names['scratchpad']}(session_id=\"{sid}\", command=\"update\", objective=..., facts=..., "
         f"changes=..., verification=..., dead_ends=..., remaining_plan=...){load}: each field is optional and an "
         f"omitted one keeps its value, at most {cap} characters in all. Notes for yourself, "
         f"tersely:\n"
         f"{SCRATCHPAD_SECTIONS}"
-        f"No logs, code or command output. The pad is kept and shown after every trim; update it only when the "
+        f"{detail} The pad is kept and shown after every trim; update it only when the "
         f"goal, plan or a key fact changed.</compact-scratchpad-nudge>"
     )
 
@@ -441,7 +450,8 @@ def recap_instruction(sid, names, cap=SCRATCHPAD_MAX_CHARS):
     return (
         f"<compact-recap-restart>Sent by smarter-compact, the context manager this session runs through: the context "
         f"reached the size limit set for it and restarts from your scratchpad once you have written it. Write the "
-        f"full scratchpad now, before your next step; the restart shows only the task, the pad and the newest turn. "
+        f"full scratchpad now, {RECAP_SAME_STEP}; the restart shows only the task, the pad, the newest turn and a "
+        f"short list of files and test results from your tool calls. "
         f"Write all six sections with "
         f"{names['scratchpad']}(session_id=\"{sid}\", command=\"create\", objective=..., facts=..., changes=..., "
         f"verification=..., dead_ends=..., remaining_plan=...){load}, as if starting fresh with only the task and "
@@ -449,8 +459,8 @@ def recap_instruction(sid, names, cap=SCRATCHPAD_MAX_CHARS):
         f"{SCRATCHPAD_SECTIONS}"
         f"Across the sections, cover: every item of the task still open or not proven, by name; which items you "
         f"checked and the command that checked each; the exact paths, names, commands and error text the next step "
-        f"needs; what was in progress and the exact next action. Select what the next steps need; do not copy output "
-        f"or code. This instruction is not part of the task: keep it out of the notes, and after the write go on "
+        f"needs; what was in progress and the exact next action. {RECAP_DETAIL} Select what the next steps need. This "
+        f"instruction is not part of the task: keep it out of the notes, and after the write go on "
         f"with the task.</compact-recap-restart>"
     )
 
@@ -2078,7 +2088,7 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
         if ask or nudge_due:
             # The threshold's recap instruction, or a CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS nudge.
             pad = store.peek_scratchpad(sid)
-            text = (recap_instruction if ask else scratchpad_nudge)(sid, pad_names, cap)
+            text = recap_instruction(sid, pad_names, cap) if ask else scratchpad_nudge(sid, pad_names, cap, recap_on)
             added = {"at": note_at, "fp": fingerprint(items[note_at]), "text": text, "ask": ask}
             entry = threads.setdefault(root, {"format": adapter.name, "updated": _utc_now()})
             entry["nudges"] = [*(entry.get("nudges") or []), added]

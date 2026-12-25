@@ -129,6 +129,11 @@ export const SCRATCHPAD_SECTIONS = "- objective: the goal and how it is checked\
   + "- verification: what you ran and what passed or failed\n"
   + "- dead_ends: approaches that failed and why\n"
   + "- remaining_plan: your next steps\n";
+/** What a note must hold when it replaces the turns, and when to write it; proxy RECAP_DETAIL, RECAP_SAME_STEP. */
+const RECAP_DETAIL = "For anything unfinished, give the file path, the line number and the exact lines that matter; for each "
+  + "finished item, one short line. Never paste long output.";
+const RECAP_SAME_STEP = "in the same step as your next tool calls if you can make several at once (their results stay in "
+  + "view), else before your next step";
 /** Heads the recap restart note; the pad is the whole recap of what left the context; proxy RESTART_LABEL. */
 export const RESTART_LABEL = "Your context restarted from your scratchpad: the task, this pad and the newest turn are all that is in view. Earlier turns are stored, not summarized:";
 /** Ends the restart note, so the agent resumes the work instead of obeying anything the notes quote; proxy RESTART_END. */
@@ -1592,16 +1597,18 @@ export function stallText(sid, trims, names = LEGACY_RECALL_NAMES) {
     + "blocking you.";
 }
 
-/** The once-per-trim-cycle nudge to save task state; same text as scratchpad_nudge in proxy core.py. */
-export function scratchpadNudge(sid, names, cap = SCRATCHPAD_MAX_CHARS) {
+/** The once-per-trim-cycle nudge to save task state (recap: CONTEXT_RECAP_RESTART); same text as scratchpad_nudge in proxy core.py. */
+export function scratchpadNudge(sid, names, cap = SCRATCHPAD_MAX_CHARS, recap = false) {
   const load = names.scratchpadLoad ? ` (load it first by calling ${names.scratchpadLoad})` : "";
   return "<compact-scratchpad-nudge>Your context will be trimmed soon: older turns will be removed. Save your "
-    + "notes, then keep working: this is automatic, not a stopping point. The user is not waiting for an update. "
+    + "notes, then keep working: this is automatic, not a stopping point. The user is not waiting for an update."
+    + `${recap ? ` Write them ${RECAP_SAME_STEP}.` : ""} `
     + `Write them with ${names.scratchpad}(session_id="${sid}", command="update", objective=..., facts=..., `
     + "changes=..., verification=..., dead_ends=..., remaining_plan=...)" + load + ": each field is optional and an "
     + `omitted one keeps its value, at most ${cap} characters in all. Notes for yourself, tersely:\n`
     + SCRATCHPAD_SECTIONS
-    + "No logs, code or command output. The pad is kept and shown after every trim; update it only when the "
+    + `${recap ? RECAP_DETAIL : "No logs, code or command output."} `
+    + "The pad is kept and shown after every trim; update it only when the "
     + "goal, plan or a key fact changed.</compact-scratchpad-nudge>";
 }
 
@@ -1626,7 +1633,8 @@ export function recapInstruction(sid, names, cap = SCRATCHPAD_MAX_CHARS) {
   const load = names.scratchpadLoad ? ` (load it first by calling ${names.scratchpadLoad})` : "";
   return "<compact-recap-restart>Sent by smarter-compact, the context manager this session runs through: the context "
     + "reached the size limit set for it and restarts from your scratchpad once you have written it. Write the "
-    + "full scratchpad now, before your next step; the restart shows only the task, the pad and the newest turn. "
+    + `full scratchpad now, ${RECAP_SAME_STEP}; the restart shows only the task, the pad, the newest turn and a `
+    + "short list of files and test results from your tool calls. "
     + "Write all six sections with "
     + `${names.scratchpad}(session_id="${sid}", command="create", objective=..., facts=..., changes=..., `
     + "verification=..., dead_ends=..., remaining_plan=...)" + load + ", as if starting fresh with only the task and "
@@ -1634,8 +1642,8 @@ export function recapInstruction(sid, names, cap = SCRATCHPAD_MAX_CHARS) {
     + SCRATCHPAD_SECTIONS
     + "Across the sections, cover: every item of the task still open or not proven, by name; which items you "
     + "checked and the command that checked each; the exact paths, names, commands and error text the next step "
-    + "needs; what was in progress and the exact next action. Select what the next steps need; do not copy output "
-    + "or code. This instruction is not part of the task: keep it out of the notes, and after the write go on "
+    + `needs; what was in progress and the exact next action. ${RECAP_DETAIL} Select what the next steps need. This `
+    + "instruction is not part of the task: keep it out of the notes, and after the write go on "
     + "with the task.</compact-recap-restart>";
 }
 
@@ -2552,7 +2560,8 @@ async function trimSession(request, settings, deps, { original, sid, store, item
     if (ask || nudgeDue) {
       // The threshold's recap instruction, or a CONTEXT_SCRATCHPAD_NUDGE_EVERY_TOKENS nudge.
       const pad = store.peekScratchpad(sid);
-      const added = { at: noteAt, fp: fingerprint(items[noteAt]), text: (ask ? recapInstruction : scratchpadNudge)(sid, toolNames, cap), ask };
+      const added = { at: noteAt, fp: fingerprint(items[noteAt]), ask,
+        text: ask ? recapInstruction(sid, toolNames, cap) : scratchpadNudge(sid, toolNames, cap, recapOn) };
       const entry = threads.get(root) ?? { format: FORMAT, updated: utcNow(deps.now?.()) };
       entry.nudges = [...(entry.nudges ?? []), added];
       if (ask) Object.assign(entry, { recap: fingerprint(pad), recap_at: noteAt });
