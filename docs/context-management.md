@@ -44,6 +44,16 @@ Recap restart (`CONTEXT_RECAP_RESTART=1`, off by default) replaces what a thresh
 
 Needs `CONTEXT_SCRATCHPAD` on (the default). The OpenCode 2 in-process trim mirrors all of it.
 
+## Stalled sessions
+
+An agent can loop: a trim removes a file, the agent reads it again, and that read causes the next trim ([Self-Induced Livelock](https://arxiv.org/abs/2612.29384)). Each trim therefore compares the tool results added since the previous trim with every earlier result.
+
+- **The count:** a trim after which every added result repeats an earlier text raises the count by one. A new result, a user message, a rewind or the agent's own compaction resets it to 0. `/compact` and cold trims never raise it. An edit whose output repeats an earlier message (`ok`) counts as a repeat, so long runs of edits with identical output and nothing else can count as stalled.
+- **The warning:** at `CONTEXT_STALL_TRIMS` (default 3, `0` off) the trim note tells the agent to stop re-reading, to fetch old results with `smart_compact_search`, to make the next change, or to tell the user what blocks it. The note keeps the same bytes until the next trim.
+- **The stop:** at `CONTEXT_STALL_STOP` (default `0`, never) the proxy answers HTTP 400, naming the setting, and refuses every retry until the user sends a new message. The count then starts again at the next trim. A subagent stops alone. OpenCode 2 and Pi trim in-process and only warn: we found no documented way for their context hook to refuse a request.
+
+Each warning writes a `stall` [event](context-store.md#events), each stop a `stall_stop` event.
+
 ## Benchmarks
 
 ContextBench quality, time, cost and prompt-cache results: [Benchmarks](benchmarks.md).

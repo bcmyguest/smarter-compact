@@ -77,6 +77,8 @@ DEFAULT_COLD_TRIM_MIN_GAIN_TOKENS = 5000
 DEFAULT_TRIM_MIN_GAIN_TOKENS = 15000
 # Newest client system messages (hook output, reminders) a trim keeps, in estimated tokens; older ones leave with the turns.
 DEFAULT_SYSTEM_KEEP_TOKENS = 8000
+# Trims in a row without one new tool result before the trim note warns the agent (arXiv 2612.29384 stops at three).
+DEFAULT_STALL_TRIMS = 3
 
 
 def _int(env, name, default):
@@ -193,6 +195,10 @@ class Settings:
     clear_fill: bool = True
     # Mid-conversation system messages a trim keeps, newest first; 0 keeps every one (CONTEXT_SYSTEM_KEEP_TOKENS).
     system_keep_tokens: int = DEFAULT_SYSTEM_KEEP_TOKENS
+    # The trim note warns after this many trims in a row without a new tool result; 0 is off (CONTEXT_STALL_TRIMS).
+    stall_trims: int = DEFAULT_STALL_TRIMS
+    # The proxy refuses the session's requests after this many, until a new user message; 0 is never (CONTEXT_STALL_STOP).
+    stall_stop: int = 0
     # After an idle gap longer than the prompt cache lives, trim to the target below the threshold (CONTEXT_COLD_TRIM=1);
     # the lifetime comes from the request's cache_control, else cold_trim_seconds (CONTEXT_COLD_TRIM_SECONDS).
     cold_trim: bool = False
@@ -280,6 +286,8 @@ class Settings:
             trim_min_gain_tokens=_int(env, "CONTEXT_TRIM_MIN_GAIN_TOKENS", DEFAULT_TRIM_MIN_GAIN_TOKENS),
             clear_fill=_flag(env, "CONTEXT_CLEAR_FILL", "1"),
             system_keep_tokens=max(_int(env, "CONTEXT_SYSTEM_KEEP_TOKENS", DEFAULT_SYSTEM_KEEP_TOKENS), 0),
+            stall_trims=max(_int(env, "CONTEXT_STALL_TRIMS", DEFAULT_STALL_TRIMS), 0),
+            stall_stop=max(_int(env, "CONTEXT_STALL_STOP", 0), 0),
             cold_trim=_flag(env, "CONTEXT_COLD_TRIM", "0"),
             cold_trim_seconds=_positive_int(env, "CONTEXT_COLD_TRIM_SECONDS", DEFAULT_COLD_TRIM_SECONDS),
             cold_trim_min_gain_tokens=max(_int(env, "CONTEXT_COLD_TRIM_MIN_GAIN_TOKENS",

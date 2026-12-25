@@ -231,6 +231,8 @@ export const DEFAULT_COLD_TRIM_MIN_GAIN_TOKENS = 5000;
 export const DEFAULT_TRIM_MIN_GAIN_TOKENS = 15000;
 // Newest client system messages a trim keeps, in estimated tokens; settings.DEFAULT_SYSTEM_KEEP_TOKENS.
 export const DEFAULT_SYSTEM_KEEP_TOKENS = 8000;
+// Trims in a row without one new tool result before the trim note warns the agent; settings.DEFAULT_STALL_TRIMS.
+export const DEFAULT_STALL_TRIMS = 3;
 // An idle gap longer than Anthropic's default 5-minute cache lifetime (adapters.SHORT_TTL_SECONDS).
 const SHORT_TTL_SECONDS = 300;
 // Per thread root, the last request's arrival (epoch seconds) and idle gaps over 5 minutes; core.LAST_REQUEST_KEY.
@@ -238,6 +240,8 @@ const LAST_REQUEST_KEY = "last_request";
 // Thread keys of CONTEXT_STRIP_REASONING_EVERY, and keys a thread entry holds without a cut (core.py).
 const REASON_KEYS = ["reason", "reason_fp", "reason_batch"];
 const SIDE_KEYS = ["nudge_fp", "reason_batch", "restart_fp"];
+// A thread entry's CONTEXT_STALL_TRIMS state; same as core.STALL_KEYS.
+const STALL_KEYS = ["stall", "stall_at", "stall_fp"];
 // CONTEXT_KEEP_ERRORS keeps an error result whole only up to this many characters; same as core.KEEP_ERRORS_MAX_CHARS.
 export const KEEP_ERRORS_MAX_CHARS = 2000;
 // A tool result reporting a failure (CONTEXT_KEEP_ERRORS; no ledger observation); same as core._ERROR_RE, per line.
@@ -304,6 +308,8 @@ export function trimSettings(env = process.env, home = env.HOME) {
     trimMinGainTokens: int("CONTEXT_TRIM_MIN_GAIN_TOKENS", DEFAULT_TRIM_MIN_GAIN_TOKENS),
     clearFill: flag("CONTEXT_CLEAR_FILL", "1"),
     systemKeepTokens: Math.max(int("CONTEXT_SYSTEM_KEEP_TOKENS", DEFAULT_SYSTEM_KEEP_TOKENS), 0),
+    // The trim note warns after this many trims in a row without a new tool result; 0 is off. CONTEXT_STALL_STOP is proxy only.
+    stallTrims: Math.max(int("CONTEXT_STALL_TRIMS", DEFAULT_STALL_TRIMS), 0),
     // After an idle gap over coldTrimSeconds the prompt cache is cold: trim to the target below the threshold too.
     coldTrim: flag("CONTEXT_COLD_TRIM", "0"),
     coldTrimSeconds: positiveInt("CONTEXT_COLD_TRIM_SECONDS", DEFAULT_COLD_TRIM_SECONDS),
@@ -1150,6 +1156,37 @@ function resultTexts(message) {
   return out;
 }
 
+/** Whether items hold a real user turn: user content other than tool results and system reminders. Proxy _user_spoke. */
+const userSpoke = (items) => items.some((m) => m?.role === "user" && parts(m).some((p) => p?.type !== "tool-result"
+  && (typeof p?.text !== "string" || stripReminders(p.text))));
+
+/** The item count at the thread's last trim; null after a rewind, a client compaction or a new user turn. Proxy _since_trim. */
+function sinceTrim(items, thread) {
+  const at = thread?.stall_at;
+  if (!Number.isInteger(at) || at <= 0 || at > items.length || fingerprint(items[at - 1]) !== thread.stall_fp) return null;
+  return userSpoke(items.slice(at)) ? null : at;
+}
+
+/** The stall counter at a new trim: 0 on a new result, one more when all repeat and the trim counts. Proxy _next_stall. */
+function nextStall(items, thread, counts) {
+  const at = sinceTrim(items, thread);
+  if (at === null) return 0;
+  const ids = new Set();
+  const texts = new Set();
+  let added = false;
+  for (const [j, m] of items.entries()) {
+    const shown = resultTexts(m);
+    for (const id of resultIds(m)) {
+      // A result that is not text only (an image) counts as new.
+      if (j >= at && !ids.has(id) && !(shown.has(id) && texts.has(shown.get(id)))) return 0;
+      added ||= j >= at;
+      ids.add(id);
+      if (shown.has(id)) texts.add(shown.get(id));
+    }
+  }
+  return thread.stall + (added && counts ? 1 : 0);
+}
+
 /** The message with tool-result id's result replaced by text; itself when it has none. */
 function replacedResult(message, id, text) {
   const content = parts(message);
@@ -1447,6 +1484,15 @@ export function maskText(sid, names = LEGACY_RECALL_NAMES) {
     + `${names.search}(session_id="${sid}", query=<words from the call>); its output is the first tool_result `
     + `row of the same tool after that seq: ${names.sql}(session_id="${sid}", sql="SELECT text FROM messages `
     + "WHERE kind = 'tool_result' AND name = '<tool>' AND seq > <call seq> ORDER BY seq LIMIT 1\").";
+}
+
+/** The trim note's warning after `trims` trims in a row without a new tool result; same text as stall_text in proxy core.py. */
+export function stallText(sid, trims, names = LEGACY_RECALL_NAMES) {
+  const load = names.load ? ` (load it first by calling ${names.load})` : "";
+  return `You are repeating yourself: the last ${trims} trims brought nothing new, and every tool result since `
+    + "repeated one you had already seen. Do not read those again. Fetch an old result with "
+    + `${names.search}(session_id="${sid}", query=...)${load}, make the next change, or tell the user what is `
+    + "blocking you.";
 }
 
 /** The once-per-trim-cycle nudge to save task state; same text as scratchpad_nudge in proxy core.py. */
@@ -1974,6 +2020,7 @@ export async function trimContext(request, settings, deps = {}) {
 
 async function trimSession(request, settings, deps, { original, sid, store, items, root, first, decorate, record }) {
   let trim = null;
+  let stall = 0;
   let trimmed = TRIM_NONE;
   const view = await withSessionLock(sid, async () => {
     const state = store.loadTrim(sid);
@@ -2118,7 +2165,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
           const after = estimatePromptTokens(baseChars + sizeChars(old, view), state.usage, root, ratio);
           recapEvent = { tokens_before: tokens, tokens_after: after, dropped: items.length - nextShown.size };
           threads.set(root, { restart_at: tail, restart_fp: fingerprint(items[tail]), restart_note: note,
-            format: FORMAT, updated: utcNow(deps.now?.()) });
+            format: FORMAT, updated: utcNow(deps.now?.()), ...pickKeys(entry, STALL_KEYS) });
           while (threads.size > MAX_THREADS) threads.delete(threads.keys().next().value);
           store.saveTrim(sid, state);
           if (force) store.clearForce(sid);
@@ -2228,6 +2275,9 @@ async function trimSession(request, settings, deps, { original, sid, store, item
           store.writeBlob(blobId(goneText), goneText);
           note = `${note}\n${releasedNote(blobId(goneText))}`;
         }
+        if (settings.stallTrims > 0) stall = nextStall(original, threads.get(root), !force && !cold);
+        const stalled = settings.stallTrims > 0 && stall >= settings.stallTrims;
+        if (stalled) note = `${note}\n${stallText(sid, stall, toolNames)}`;
         const pad = settings.scratchpad ? store.readScratchpad(sid) : "";
         if (pad) note = `${scratchpadBlock(pad)}\n${note}`; // first, ahead of the recall instructions
         // CONTEXT_RECAP_RESTART: the crossing's trim orders the whole pad written now and arms the restart;
@@ -2239,6 +2289,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
         threads.delete(root);
         const entry = { cut: next, cut_fp: fingerprint(items[next]), note, format: FORMAT, updated: ts, ...carried };
         if (nextExempt.length) entry.keep_errors = nextExempt;
+        if (settings.stallTrims > 0) Object.assign(entry, { stall, stall_at: original.length, stall_fp: fingerprint(original.at(-1)) });
         if (recapDue) entry.recap = fingerprint(pad);
         if (nextLlo !== null && settings.ledger) Object.assign(entry, { ledger_from: nextLlo, ledger_from_fp: fingerprint(items[nextLlo]) });
         if (nextGap !== null) Object.assign(entry, { gap: nextGap, gap_fp: fingerprint(items[nextGap]) });
@@ -2316,6 +2367,7 @@ async function trimSession(request, settings, deps, { original, sid, store, item
     writeMaskedBlobs(store, sent, shown, record);
     storeMessages(store, sid, settings, original, sent, cut, shown, ts, deps);
     if (trim) recordEvent(store, sid, "trim", trim, ts);
+    if (settings.stallTrims > 0 && stall >= settings.stallTrims) recordEvent(store, sid, "stall", { dropped: stall, thread_root: root }, ts);
     if (recapEvent) recordEvent(store, sid, "recap_restart", recapEvent, ts);
     if (nudge) recordEvent(store, sid, "nudge", nudge, ts);
     if (fresh.length) recordEvent(store, sid, "dedup", { dropped: fresh.length }, ts);

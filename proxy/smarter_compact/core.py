@@ -22,7 +22,15 @@ from . import ledger as ledger_mod
 from . import sessiondb
 from . import status as status_mod
 from . import ttl as ttl_mod
-from .adapters import NOTES_KEY, SHORT_TTL_SECONDS, AnthropicAdapter, UnsupportedCallType, _plain_text, adapter_for
+from .adapters import (
+    NOTES_KEY,
+    SHORT_TTL_SECONDS,
+    AnthropicAdapter,
+    UnsupportedCallType,
+    _plain_text,
+    adapter_for,
+    strip_reminders,
+)
 from .compress import (
     DEDUP_MIN_CHARS,
     DEDUP_PREFIX,
@@ -132,6 +140,9 @@ _EXIT_RE = re.compile(r"\bexit(?:ed with)?(?: code| status)?:? (-?\d+)", re.IGNO
 EVICT_KEYS = ("evict", "evict_batch", "evict_at", "evict_fp")
 # A thread entry's CONTEXT_STRIP_REASONING_EVERY state: the reasoning bound, its fingerprint, the last batch checked.
 REASON_KEYS = ("reason", "reason_fp", "reason_batch")
+# A thread entry's CONTEXT_STALL_TRIMS state: trims in a row without a new tool result, the item count at the last
+# trim and the fingerprint of the last item then.
+STALL_KEYS = ("stall", "stall_at", "stall_fp")
 # Keys a thread entry may hold without a cut: the scratchpad nudge, eviction, batched reasoning and restart state.
 SIDE_KEYS = frozenset(("nudge_fp", "evict_fp", "reason_batch", "restart_fp"))
 # CONTEXT_LOG_REDUCE_OVER_CHARS decisions kept per session (trim state "logs"), oldest dropped first.
@@ -225,6 +236,10 @@ def standing_instruction(names=None, reuse=True):
 
 
 STANDING_INSTRUCTION = standing_instruction()
+
+
+class SessionStopped(Exception):
+    """CONTEXT_STALL_STOP refuses this request: the one exception process_request raises instead of failing open."""
 
 
 _pending = OrderedDict()
@@ -350,6 +365,24 @@ def mask_text(sid, names=None):
         f'row of the same tool after that seq: {names["sql"]}(session_id="{sid}", sql="SELECT text FROM messages '
         f"WHERE kind = 'tool_result' AND name = '<tool>' AND seq > <call seq> ORDER BY seq LIMIT 1\")."
     )
+
+
+def stall_text(sid, trims, names=None):
+    """The trim note's warning after `trims` trims in a row without a new tool result (CONTEXT_STALL_TRIMS)."""
+    names = names or _LEGACY_NAMES
+    load = f" (load it first by calling {names['load']})" if names.get("load") else ""
+    return (
+        f"You are repeating yourself: the last {trims} trims brought nothing new, and every tool result since "
+        f"repeated one you had already seen. Do not read those again. Fetch an old result with "
+        f'{names["search"]}(session_id="{sid}", query=...){load}, make the next change, or tell the user what is '
+        f"blocking you."
+    )
+
+
+def stop_text(trims, limit):
+    """The error a stopped session's client shows (CONTEXT_STALL_STOP)."""
+    return (f"smarter-compact stopped this session: its last {trims} context trims brought no new tool result "
+            f"(CONTEXT_STALL_STOP={limit}). Send a new user message to continue.")
 
 
 def scratchpad_nudge(sid, names):
@@ -610,6 +643,54 @@ def _reason_stripped(adapter, items, bound):
             out = out or list(items)
             out[j] = bare
     return items if out is None else out
+
+
+def _stall_state(thread):
+    """The thread entry's CONTEXT_STALL_TRIMS keys."""
+    return {k: v for k, v in (thread or {}).items() if k in STALL_KEYS}
+
+
+def _user_spoke(adapter, items):
+    """Whether items hold a real user turn: user content other than tool results and system reminders."""
+    for x in items:
+        if not adapter.is_first_user(x):
+            continue
+        content = x.get("content")
+        for b in content if isinstance(content, list) else [content]:
+            text = b.get("text") if isinstance(b, dict) else b
+            if isinstance(b, dict) and b.get("type") == "tool_result":
+                continue
+            if not isinstance(text, str) or strip_reminders(text):
+                return True
+    return False
+
+
+def _since_trim(adapter, items, thread):
+    """The item count at the thread's last trim; None after a rewind, a client compaction or a new user turn."""
+    at = (thread or {}).get("stall_at")
+    if not isinstance(at, int) or not 0 < at <= len(items) or fingerprint(items[at - 1]) != thread.get("stall_fp"):
+        return None
+    return None if _user_spoke(adapter, items[at:]) else at
+
+
+def _next_stall(adapter, items, thread, counts):
+    """The stall counter at a new trim: 0 when a result since the last trim is new, one more when all repeat earlier
+    ones and this trim counts (not forced, not cold), else unchanged."""
+    at = _since_trim(adapter, items, thread)
+    if at is None:
+        return 0
+    ids, texts, added = set(), set(), False
+    for j, x in enumerate(items):
+        shown = adapter.result_texts(x)
+        for rid in adapter.result_ids(x):
+            text = shown.get(rid)
+            # A result that is not text only (an image) counts as new.
+            if j >= at and rid not in ids and (text is None or text not in texts):
+                return 0
+            added = added or j >= at
+            ids.add(rid)
+            texts.add(text)
+    return thread["stall"] + (1 if added and counts else 0)
 
 
 def _reason_state(thread):
@@ -1381,6 +1462,8 @@ def _rewrite(data, call_type, settings, route, call_id):
         _log_shape(sid, call_type, data, original, adapter)
     try:
         return _rewrite_session(data, adapter, original, items, sid, store, settings, call_id, recall, record)
+    except SessionStopped:
+        raise
     except Exception as exc:
         # The request goes on untrimmed (process_request logs and returns data); the session keeps the record.
         _record_event(store, sid, "fail_open", location=_where(exc), error=type(exc).__name__)
@@ -1403,11 +1486,15 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
     if hasattr(adapter, "cache_breakpoints"):
         request["breakpoints"], request["breakpoint_at"] = adapter.cache_breakpoints(data)
 
-    trim = None
+    trim, stall = None, 0
     with session_lock(sid):
         state = store.load_trim(sid)
         threads = state["threads"]
         thread = threads.get(root)
+        if settings.stall_stop > 0 and thread and thread.get("stall", 0) >= settings.stall_stop \
+                and _since_trim(adapter, original, thread) is not None:
+            # Stopped at an earlier request, and no user turn since.
+            raise SessionStopped(stop_text(thread["stall"], settings.stall_stop))
         since, idle = None, 0
         if settings.cold_trim or settings.cache_ttl_split > 0:
             since, idle = _tick(state, root, int(_clock()))
@@ -1574,7 +1661,8 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
                     after = estimate_prompt_tokens(base_chars + _size(old, view), state.get("usage"), root, ratio)
                     recap_event = {"tokens_before": tokens, "tokens_after": after, "dropped": len(items) - len(shown)}
                     threads[root] = {"restart_at": tail, "restart_fp": fingerprint(items[tail]),
-                                     "restart_note": note, "format": adapter.name, "updated": _utc_now()}
+                                     "restart_note": note, "format": adapter.name, "updated": _utc_now(),
+                                     **_stall_state(entry)}
                     while len(threads) > MAX_THREADS:
                         threads.pop(next(iter(threads)))
                     store.save_trim(sid, state)
@@ -1697,6 +1785,10 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
                 if gone:
                     store.write_blob(blob_id(gone), gone)
                     note = f"{note}\n{released_note(blob_id(gone))}"
+                if settings.stall_trims > 0 or settings.stall_stop > 0:
+                    stall = _next_stall(adapter, original, threads.get(root), counts=not force and not cold)
+                if 0 < settings.stall_trims <= stall:
+                    note = f"{note}\n{stall_text(sid, stall, names)}"
                 pad = store.read_scratchpad(sid) if settings.scratchpad else ""
                 if pad:
                     note = f"{scratchpad_block(pad)}\n{note}"  # first, ahead of the recall instructions
@@ -1711,6 +1803,8 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
                 carried = {**_evict_state(previous), **_reason_state(previous)}
                 threads[root] = {"cut": new_cut, "cut_fp": fingerprint(items[new_cut]), "note": note,
                                  "format": adapter.name, "updated": _utc_now(), **carried}
+                if settings.stall_trims > 0 or settings.stall_stop > 0:
+                    threads[root].update(stall=stall, stall_at=len(original), stall_fp=fingerprint(original[-1]))
                 if recap_due:
                     threads[root]["recap"] = fingerprint(pad)
                 if new_keep:
@@ -1802,6 +1896,11 @@ def _rewrite_session(data, adapter, original, items, sid, store, settings, call_
         _store_messages(store, sid, adapter, original, sent, cut, shown, settings)
         if trim:
             _record_event(store, sid, "trim", **trim)
+        stopped = 0 < settings.stall_stop <= stall
+        if stopped or 0 < settings.stall_trims <= stall:
+            _record_event(store, sid, "stall_stop" if stopped else "stall", dropped=stall, thread_root=root)
+        if stopped:
+            raise SessionStopped(stop_text(stall, settings.stall_stop))
         if recap_event:
             _record_event(store, sid, "recap_restart", **recap_event)
         if nudge:
@@ -2053,7 +2152,7 @@ def startup(settings=None):
 
 
 def process_request(data, call_type, settings=None, route=None, call_id=None):
-    """Rewrite data in place and return it; on any error return it unmodified.
+    """Rewrite data in place and return it; on any error return it unmodified. Raises only SessionStopped.
 
     route is the request path (selects the adapter for a pass-through call). call_id is the litellm_call_id when
     data does not carry one: a pass-through body is forwarded upstream as is, so the id stays out of it.
@@ -2064,6 +2163,8 @@ def process_request(data, call_type, settings=None, route=None, call_id=None):
         if not settings.enabled or not isinstance(data, dict):
             return data
         return _rewrite(data, call_type, settings, route, call_id)
+    except SessionStopped:
+        raise
     except Exception as exc:
         _log_error(exc)
         return data

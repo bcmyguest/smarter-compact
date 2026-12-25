@@ -589,7 +589,7 @@ Related papers, all from the last two months:
 - [Wait… what was I doing?](https://arxiv.org/abs/2611.38421) keeps the agent's own words verbatim through compaction: 24 of 35 runs held their direction, against 12 and 13 of 35 for two summarizers. Our trims already keep them.
 - [Benchmarks Are Surprisingly Compaction-Friendly](https://arxiv.org/abs/2610.31778) found summaries drop process rules (35.9%) far more often than feature requests (6.2%). Short benchmark tasks hide this.
 
-The livelock paper also stops a session after three compactions without progress. We have not added that.
+The livelock paper also stops a session after three compactions without progress. We added that rule: after three trims without a new tool result the trim note warns the agent, and `CONTEXT_STALL_STOP` can stop the session ([stalled sessions](context-management.md#stalled-sessions)). On four benchmark runs, every gap between trims had at least one new result, so the warning would not have fired.
 
 ## More
 
