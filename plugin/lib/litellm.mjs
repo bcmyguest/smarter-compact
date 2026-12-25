@@ -6,12 +6,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { eq } from "@renovatebot/pep440";
 
-// Pinned: the first release candidate with PR #41522, the ChatGPT/Codex subscription pass-through
-// (/backend-api/codex). Later dev builds are untested here; move the pin once a stable release carries #41522.
-export const LITELLM_VERSION = "1.109.0rc1";
+// Pinned: the first stable release with PR #41522, the ChatGPT/Codex subscription pass-through (/backend-api/codex).
+export const LITELLM_VERSION = "1.109.0";
 export const LITELLM_SPEC = `litellm[proxy]==${LITELLM_VERSION}`;
 // The same release as an image: the default runtime (docker-proxy.mjs). Keep in step with compose.yaml.
-export const LITELLM_IMAGE = "ghcr.io/berriai/litellm:v1.109.0-rc.1";
+export const LITELLM_IMAGE = "ghcr.io/berriai/litellm:v1.109.0";
 // The built-in embedding model (proxy/smarter_compact/local_embed.py) runs on numpy, which litellm[proxy] lacks.
 export const LITELLM_WITH = ["numpy"];
 export const UV_INSTALL_URL = "https://docs.astral.sh/uv/getting-started/installation/";

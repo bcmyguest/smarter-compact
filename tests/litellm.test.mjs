@@ -25,7 +25,7 @@ function litellmStub(dir, version) {
 }
 
 /** uv that logs its argv and, on `tool install`, drops a litellm reporting `version` into `bin`. */
-function uvStub(dir, { bin, version = "1.109.0rc1", status = 0 }) {
+function uvStub(dir, { bin, version = "1.109.0", status = 0 }) {
   const log = path.join(dir, "uv.log");
   stub(dir, "uv", [
     `echo "$*" >> ${log}`,
@@ -48,10 +48,10 @@ test("litellmVersion parses --version and is null when litellm is absent", { ski
 
 test("ensureLitellm keeps a current litellm and never calls uv", { skip: SH_STUBS }, () => {
   const bin = tmpDir("sc-ll-");
-  litellmStub(bin, "1.109.0rc1");
+  litellmStub(bin, "1.109.0");
   const log = uvStub(bin, { bin });
   const r = ensureLitellm({ env: { PATH: bin } });
-  assert.deepEqual(r, { ok: true, status: "present", version: "1.109.0rc1" });
+  assert.deepEqual(r, { ok: true, status: "present", version: "1.109.0" });
   assert.equal(fs.existsSync(log), false);
 });
 
@@ -70,7 +70,7 @@ test("ensureLitellm installs with uv when litellm is missing", { skip: SH_STUBS 
   const log = uvStub(bin, { bin });
   const lines = [];
   const r = ensureLitellm({ env: { PATH: bin }, log: (l) => lines.push(l) });
-  assert.deepEqual(r, { ok: true, status: "installed", version: "1.109.0rc1" });
+  assert.deepEqual(r, { ok: true, status: "installed", version: "1.109.0" });
   assert.equal(fs.readFileSync(log, "utf8"), `${INSTALL}\n`);
   assert.match(lines[0], /litellm not on PATH/);
 });
@@ -79,7 +79,7 @@ test("ensureLitellm upgrades an old litellm in uv's bin dir", { skip: SH_STUBS }
   const bin = tmpDir("sc-ll-");
   litellmStub(bin, "1.105.1");
   uvStub(bin, { bin });
-  assert.deepEqual(ensureLitellm({ env: { PATH: bin } }), { ok: true, status: "installed", version: "1.109.0rc1" });
+  assert.deepEqual(ensureLitellm({ env: { PATH: bin } }), { ok: true, status: "installed", version: "1.109.0" });
 });
 
 test("ensureLitellm replaces a newer litellm with the pinned one", { skip: SH_STUBS }, () => {
@@ -87,7 +87,7 @@ test("ensureLitellm replaces a newer litellm with the pinned one", { skip: SH_ST
   const log = path.join(bin, "uv.log");
   litellmStub(bin, "1.110.0.dev1");
   uvStub(bin, { bin });
-  assert.deepEqual(ensureLitellm({ env: { PATH: bin } }), { ok: true, status: "installed", version: "1.109.0rc1" });
+  assert.deepEqual(ensureLitellm({ env: { PATH: bin } }), { ok: true, status: "installed", version: "1.109.0" });
   assert.equal(fs.readFileSync(log, "utf8"), `${INSTALL}\n`);
 });
 
@@ -95,7 +95,7 @@ test("ensureLitellm replaces a 1.109.0 dev build, which predates the pin", { ski
   const bin = tmpDir("sc-ll-");
   litellmStub(bin, "1.109.0.dev2");
   uvStub(bin, { bin });
-  assert.deepEqual(ensureLitellm({ env: { PATH: bin } }), { ok: true, status: "installed", version: "1.109.0rc1" });
+  assert.deepEqual(ensureLitellm({ env: { PATH: bin } }), { ok: true, status: "installed", version: "1.109.0" });
 });
 
 test("ensureLitellm reports install-failed when uv exits non-zero", () => {
@@ -149,7 +149,7 @@ test("ensureLitellm reinstalls a current litellm whose Python lacks numpy", { sk
   const venvLitellm = path.join(bin, "litellm");
   const log = uvStub(bin, { bin });
   // --version goes through the stub python too; answer it as litellm would.
-  stub(bin, "python3", `case "$1" in -c) exit 1;; *) echo "LiteLLM: Current Version = 1.109.0rc1";; esac`);
+  stub(bin, "python3", `case "$1" in -c) exit 1;; *) echo "LiteLLM: Current Version = 1.109.0";; esac`);
   const lines = [];
   const r = ensureLitellm({ env: { PATH: bin }, log: (l) => lines.push(l) });
   assert.equal(r.ok, true);
@@ -160,7 +160,7 @@ test("ensureLitellm reinstalls a current litellm whose Python lacks numpy", { sk
 
 test("ensureLitellm keeps a current litellm without numpy when uv is absent", { skip: SH_STUBS }, () => {
   const bin = tmpDir("sc-ll-");
-  stub(bin, "python3", `case "$1" in -c) exit 1;; *) echo "LiteLLM: Current Version = 1.109.0rc1";; esac`);
+  stub(bin, "python3", `case "$1" in -c) exit 1;; *) echo "LiteLLM: Current Version = 1.109.0";; esac`);
   fs.writeFileSync(path.join(bin, "litellm"), `#!${path.join(bin, "python3")}\n`, { mode: 0o755 });
-  assert.deepEqual(ensureLitellm({ env: { PATH: bin } }), { ok: true, status: "present", version: "1.109.0rc1" });
+  assert.deepEqual(ensureLitellm({ env: { PATH: bin } }), { ok: true, status: "present", version: "1.109.0" });
 });
